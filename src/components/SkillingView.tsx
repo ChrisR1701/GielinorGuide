@@ -27,7 +27,7 @@ export function SkillingView() {
         <div className="mb-3 flex items-center justify-between">
           <div>
             <h2 className="font-display text-sm font-bold tracking-wide text-primary-200 uppercase">
-              Your 23 Skills
+              Your 24 Skills
             </h2>
             <p className="text-xs text-surface-400">
               Click a skill for its guide, or edit any level directly.

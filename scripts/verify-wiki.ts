@@ -1,6 +1,7 @@
 import { BOSSES } from '../src/data/bosses';
 import { DAILIES } from '../src/data/dailies';
 import { GEAR_ITEMS } from '../src/data/gear';
+import { ACCOUNT_MILESTONES } from '../src/data/milestones';
 import { DIARIES, QUESTS } from '../src/data/quests';
 import { SKILL_GUIDES } from '../src/data/skills';
 
@@ -11,6 +12,7 @@ function collectAllWikiTitles(): string[] {
   const titles = new Set<string>();
   for (const q of QUESTS) titles.add(q.wikiTitle);
   for (const d of DIARIES) titles.add(d.wikiTitle);
+  for (const m of ACCOUNT_MILESTONES) titles.add(m.wikiTitle);
   for (const g of GEAR_ITEMS) titles.add(g.wikiTitle);
   for (const b of BOSSES) titles.add(b.wikiTitle);
   for (const daily of DAILIES) titles.add(daily.wikiTitle);

@@ -3,6 +3,7 @@ import { BOSSES } from '../bosses';
 import { DAILIES } from '../dailies';
 import { GEAR_ITEMS } from '../gear';
 import { JOURNEY_EDGES, JOURNEY_NODES } from '../journey';
+import { ACCOUNT_MILESTONES } from '../milestones';
 import { DIARIES, QUESTS } from '../quests';
 import { SKILL_GUIDES } from '../skills';
 import { SKILL_NAMES, type Requirement } from '../../types/osrs';
@@ -12,6 +13,7 @@ const QUEST_IDS = new Set(QUESTS.map((q) => q.id));
 const DIARY_IDS = new Set(DIARIES.map((d) => d.id));
 const GEAR_IDS = new Set(GEAR_ITEMS.map((g) => g.id));
 const BOSS_IDS = new Set(BOSSES.map((b) => b.id));
+const MILESTONE_IDS = new Set(ACCOUNT_MILESTONES.map((m) => m.id));
 
 function assertValidRequirement(req: Requirement, label: string) {
   if (req.skills) {
@@ -30,8 +32,8 @@ function assertValidRequirement(req: Requirement, label: string) {
 }
 
 describe('OSRS progression dataset integrity', () => {
-  it('covers all 23 OSRS skills with unique entries and valid wikiTitles', () => {
-    expect(SKILL_GUIDES).toHaveLength(23);
+  it('covers all 24 OSRS skills (including Sailing) with unique entries and valid wikiTitles', () => {
+    expect(SKILL_GUIDES).toHaveLength(24);
     const seen = new Set<string>();
     for (const guide of SKILL_GUIDES) {
       expect(seen.has(guide.skill)).toBe(false);
@@ -48,7 +50,7 @@ describe('OSRS progression dataset integrity', () => {
     }
   });
 
-  it('has unique IDs, non-empty wikiTitles, and valid prerequisites across quests, diaries, gear, bosses, and dailies', () => {
+  it('has unique IDs, non-empty wikiTitles, and valid prerequisites across quests, diaries, milestones, gear, bosses, and dailies', () => {
     const checkUnique = (items: Array<{ id: string; wikiTitle: string }>, kind: string) => {
       const ids = new Set<string>();
       for (const item of items) {
@@ -60,12 +62,14 @@ describe('OSRS progression dataset integrity', () => {
 
     checkUnique(QUESTS, 'quest');
     checkUnique(DIARIES, 'diary');
+    checkUnique(ACCOUNT_MILESTONES, 'milestone');
     checkUnique(GEAR_ITEMS, 'gear');
     checkUnique(BOSSES, 'boss');
     checkUnique(DAILIES, 'daily');
 
     for (const q of QUESTS) assertValidRequirement(q.requires, `quest:${q.id}`);
     for (const d of DIARIES) assertValidRequirement(d.requires, `diary:${d.id}`);
+    for (const m of ACCOUNT_MILESTONES) assertValidRequirement(m.requires, `milestone:${m.id}`);
     for (const g of GEAR_ITEMS) assertValidRequirement(g.requires, `gear:${g.id}`);
     for (const b of BOSSES) assertValidRequirement(b.requires, `boss:${b.id}`);
     for (const daily of DAILIES) assertValidRequirement(daily.requires, `daily:${daily.id}`);
@@ -90,13 +94,20 @@ describe('OSRS progression dataset integrity', () => {
     for (const q of QUESTS) dfs(q.id);
   });
 
-  it('has a valid, acyclic Journey Map referencing only Wiki-verified items', () => {
+  it('has a valid, acyclic, non-overlapping 7-Era Journey Map referencing only Wiki-verified items', () => {
     const nodeIds = new Set<string>();
+    const coords = new Set<string>();
     for (const node of JOURNEY_NODES) {
       expect(nodeIds.has(node.id), `Duplicate journey node "${node.id}"`).toBe(false);
       nodeIds.add(node.id);
+
+      const coordKey = `${node.col},${node.row}`;
+      expect(coords.has(coordKey), `Overlapping journey node at (${coordKey}): ${node.id}`).toBe(false);
+      coords.add(coordKey);
+
       if (node.kind === 'quest') expect(QUEST_IDS.has(node.refId), `Missing quest ${node.refId}`).toBe(true);
       if (node.kind === 'diary') expect(DIARY_IDS.has(node.refId), `Missing diary ${node.refId}`).toBe(true);
+      if (node.kind === 'milestone') expect(MILESTONE_IDS.has(node.refId), `Missing milestone ${node.refId}`).toBe(true);
       if (node.kind === 'gear') expect(GEAR_IDS.has(node.refId), `Missing gear ${node.refId}`).toBe(true);
       if (node.kind === 'boss') expect(BOSS_IDS.has(node.refId), `Missing boss ${node.refId}`).toBe(true);
     }

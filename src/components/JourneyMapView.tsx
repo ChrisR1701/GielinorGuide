@@ -10,6 +10,7 @@ import {
   Award,
   CheckCircle2,
   Clock,
+  Crown,
   ExternalLink,
   Maximize2,
   Pin,
@@ -25,30 +26,35 @@ import { BOSSES } from '../data/bosses';
 import { GEAR_ITEMS } from '../data/gear';
 import {
   JOURNEY_EDGES,
+  JOURNEY_ERAS,
   JOURNEY_NODES,
-  JOURNEY_STAGES,
+  type JourneyEraId,
   type JourneyNodeDef,
   type JourneyNodeKind,
 } from '../data/journey';
+import { ACCOUNT_MILESTONES } from '../data/milestones';
 import { DIARIES, QUESTS } from '../data/quests';
-import { evaluateRequirements } from '../lib/recommender';
+import { evaluateRequirements, isMilestoneCompleted } from '../lib/recommender';
 import { getWikiUrl } from '../lib/wiki';
-import type { AccountProfile, GameStage, MissingSkill } from '../types/osrs';
+import type { AccountProfile, MissingSkill } from '../types/osrs';
 
 const QUEST_BY_ID = new Map(QUESTS.map((q) => [q.id, q]));
 const DIARY_BY_ID = new Map(DIARIES.map((d) => [d.id, d]));
 const GEAR_BY_ID = new Map(GEAR_ITEMS.map((g) => [g.id, g]));
 const BOSS_BY_ID = new Map(BOSSES.map((b) => [b.id, b]));
+const MILESTONE_BY_ID = new Map(ACCOUNT_MILESTONES.map((m) => [m.id, m]));
 const NODE_BY_ID = new Map(JOURNEY_NODES.map((n) => [n.id, n]));
 
-const NODE_W = 164;
-const NODE_H = 64;
+const NODE_W = 166;
+const NODE_H = 62;
 const COL_STEP = 224;
-const ROW_STEP = 104;
+const ROW_STEP = 96;
 const PAD_X = 34;
 const PAD_Y = 54;
-const CANVAS_W = PAD_X * 2 + 7 * COL_STEP + NODE_W;
-const CANVAS_H = PAD_Y + 5 * ROW_STEP + NODE_H + 34;
+const MAX_COL = 10;
+const MAX_ROW = 6;
+const CANVAS_W = PAD_X * 2 + MAX_COL * COL_STEP + NODE_W;
+const CANVAS_H = PAD_Y + MAX_ROW * ROW_STEP + NODE_H + 34;
 
 type NodeVisualState = 'completed' | 'in_progress' | 'ready' | 'almost_ready' | 'locked';
 
@@ -130,6 +136,33 @@ function resolveNodeMeta(node: JourneyNodeDef, profile: AccountProfile): Resolve
     };
   }
 
+  if (node.kind === 'milestone') {
+    const m = MILESTONE_BY_ID.get(node.refId)!;
+    const done = isMilestoneCompleted(m, profile);
+    const req = evaluateRequirements(m.requires, profile);
+    const state: NodeVisualState = done
+      ? 'completed'
+      : req.met
+        ? 'ready'
+        : req.almostReady
+          ? 'almost_ready'
+          : 'locked';
+    return {
+      node,
+      x,
+      y,
+      title: m.title,
+      whyItMatters: m.whyItMatters,
+      advice: isIron ? m.ironmanAdvice : m.mainAdvice,
+      wikiUrl: getWikiUrl(m.wikiTitle, m.wikiAnchor),
+      state,
+      missingSkills: req.missingSkills,
+      missingQuests: req.missingQuests,
+      missingDiaries: req.missingDiaries,
+      canPin: true,
+    };
+  }
+
   if (node.kind === 'gear') {
     const g = GEAR_BY_ID.get(node.refId)!;
     const owned = profile.ownedGear.includes(g.id);
@@ -191,7 +224,6 @@ function getConnectedSets(selectedId: string | null): {
 
   activeNodes.add(selectedId);
 
-  // BFS upstream
   const upQueue = [selectedId];
   while (upQueue.length > 0) {
     const curr = upQueue.shift()!;
@@ -204,7 +236,6 @@ function getConnectedSets(selectedId: string | null): {
     }
   }
 
-  // BFS downstream
   const downQueue = [selectedId];
   while (downQueue.length > 0) {
     const curr = downQueue.shift()!;
@@ -223,21 +254,64 @@ function getConnectedSets(selectedId: string | null): {
 function KindIcon({ kind }: { kind: JourneyNodeKind }) {
   if (kind === 'quest') return <ScrollText className="h-3.5 w-3.5 shrink-0" />;
   if (kind === 'diary') return <Award className="h-3.5 w-3.5 shrink-0" />;
+  if (kind === 'milestone') return <Crown className="h-3.5 w-3.5 shrink-0" />;
   if (kind === 'gear') return <Shield className="h-3.5 w-3.5 shrink-0" />;
   return <Skull className="h-3.5 w-3.5 shrink-0" />;
 }
 
 export function JourneyMapView() {
-  const { profile, cycleQuestStatus, toggleDiary, toggleGear, setBossKc, setPinnedGoal } =
-    useProfile();
+  const {
+    profile,
+    cycleQuestStatus,
+    toggleDiary,
+    toggleMilestone,
+    toggleGear,
+    setBossKc,
+    setPinnedGoal,
+  } = useProfile();
 
   const [selectedId, setSelectedId] = useState<string | null>('recipe-for-disaster');
   const [kindFilter, setKindFilter] = useState<'all' | JourneyNodeKind>('all');
-  const [zoom, setZoom] = useState(0.84);
-  const [pan, setPan] = useState({ x: 12, y: 8 });
+  const [zoom, setZoom] = useState(0.76);
+  const [pan, setPan] = useState({ x: 10, y: 8 });
   const [isDragging, setIsDragging] = useState(false);
   const dragStartRef = useRef<{ x: number; y: number; panX: number; panY: number } | null>(null);
   const viewportRef = useRef<HTMLDivElement | null>(null);
+
+  const zoomRef = useRef(zoom);
+  const panRef = useRef(pan);
+  zoomRef.current = zoom;
+  panRef.current = pan;
+
+  useEffect(() => {
+    const el = viewportRef.current;
+    if (!el) return;
+
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const rect = el.getBoundingClientRect();
+      const cursorX = e.clientX - rect.left;
+      const cursorY = e.clientY - rect.top;
+
+      const oldZoom = zoomRef.current;
+      const oldPan = panRef.current;
+      const factor = e.deltaY < 0 ? 1.1 : 0.9;
+      const nextZoom = Math.max(0.38, Math.min(1.6, Number((oldZoom * factor).toFixed(3))));
+      if (nextZoom === oldZoom) return;
+
+      const scaleRatio = nextZoom / oldZoom;
+      const nextPan = {
+        x: cursorX - (cursorX - oldPan.x) * scaleRatio,
+        y: cursorY - (cursorY - oldPan.y) * scaleRatio,
+      };
+
+      setZoom(nextZoom);
+      setPan(nextPan);
+    };
+
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, []);
 
   const resolvedMap = useMemo(() => {
     const map = new Map<string, ResolvedNodeMeta>();
@@ -281,6 +355,8 @@ export function JourneyMapView() {
       cycleQuestStatus(meta.node.refId);
     } else if (meta.node.kind === 'diary') {
       toggleDiary(meta.node.refId);
+    } else if (meta.node.kind === 'milestone') {
+      toggleMilestone(meta.node.refId);
     } else if (meta.node.kind === 'gear') {
       toggleGear(meta.node.refId);
     } else {
@@ -308,62 +384,27 @@ export function JourneyMapView() {
     dragStartRef.current = null;
   };
 
-  const zoomRef = useRef(zoom);
-  const panRef = useRef(pan);
-  zoomRef.current = zoom;
-  panRef.current = pan;
-
-  useEffect(() => {
-    const el = viewportRef.current;
-    if (!el) return;
-
-    const onWheel = (e: WheelEvent) => {
-      e.preventDefault();
-      const rect = el.getBoundingClientRect();
-      const cursorX = e.clientX - rect.left;
-      const cursorY = e.clientY - rect.top;
-
-      const oldZoom = zoomRef.current;
-      const oldPan = panRef.current;
-      const factor = e.deltaY < 0 ? 1.1 : 0.9;
-      const nextZoom = Math.max(0.45, Math.min(1.6, Number((oldZoom * factor).toFixed(3))));
-      if (nextZoom === oldZoom) return;
-
-      const scaleRatio = nextZoom / oldZoom;
-      const nextPan = {
-        x: cursorX - (cursorX - oldPan.x) * scaleRatio,
-        y: cursorY - (cursorY - oldPan.y) * scaleRatio,
-      };
-
-      setZoom(nextZoom);
-      setPan(nextPan);
-    };
-
-    el.addEventListener('wheel', onWheel, { passive: false });
-    return () => el.removeEventListener('wheel', onWheel);
-  }, []);
-
-  const jumpToStage = (stage: GameStage) => {
-    const info = JOURNEY_STAGES.find((s) => s.stage === stage);
+  const jumpToEra = (eraId: JourneyEraId) => {
+    const info = JOURNEY_ERAS.find((s) => s.id === eraId);
     if (!info) return;
     const targetX = PAD_X + info.cols[0] * COL_STEP;
-    setPan({ x: Math.min(16, -targetX * zoom + 28), y: 8 });
+    setPan({ x: Math.min(14, -targetX * zoom + 28), y: 8 });
   };
 
   const resetView = () => {
-    setZoom(0.84);
-    setPan({ x: 12, y: 8 });
+    setZoom(0.76);
+    setPan({ x: 10, y: 8 });
   };
 
   return (
     <div className="space-y-4">
       {/* Top Journey Controls & Progress Bar */}
       <section className="osrs-panel rounded-xl p-4">
-        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+        <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
           <div className="space-y-1">
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="font-display text-base font-bold text-primary-200">
-                Gielinor Journey Map
+                Gielinor 7-Era Journey Map
               </h2>
               <span className="badge preset-tonal-success text-[11px] font-semibold">
                 {completedCount}/{resolvedList.length} Complete ({completionPct}%)
@@ -373,7 +414,7 @@ export function JourneyMapView() {
               </span>
             </div>
             <p className="text-xs text-surface-400">
-              Click any node to trace its prerequisite & unlock path. Double-click to mark progress. Drag to pan • Scroll to zoom.
+              Spawn → Grandmaster roadmap across all 24 skills. Click any node to trace its path • Double-click to toggle • Drag to pan • Scroll to zoom.
             </p>
           </div>
 
@@ -384,6 +425,7 @@ export function JourneyMapView() {
                 [
                   { id: 'all', label: 'All' },
                   { id: 'quest', label: 'Quests' },
+                  { id: 'milestone', label: 'Milestones' },
                   { id: 'diary', label: 'Diaries' },
                   { id: 'gear', label: 'Gear' },
                   { id: 'boss', label: 'Bosses' },
@@ -404,25 +446,11 @@ export function JourneyMapView() {
               ))}
             </div>
 
-            {/* Stage Quick Jump */}
-            <div className="flex rounded-md border border-surface-700 bg-surface-950 p-0.5 text-xs">
-              {JOURNEY_STAGES.map((st) => (
-                <button
-                  key={st.stage}
-                  type="button"
-                  onClick={() => jumpToStage(st.stage)}
-                  className="rounded px-2 py-1 text-surface-300 hover:bg-surface-800 hover:text-primary-300"
-                >
-                  {st.label.replace(' Game', '')}
-                </button>
-              ))}
-            </div>
-
             {/* Zoom Controls */}
             <div className="flex items-center gap-1 rounded-md border border-surface-700 bg-surface-950 p-0.5 text-xs">
               <button
                 type="button"
-                onClick={() => setZoom((z) => Math.max(0.5, Number((z - 0.1).toFixed(2))))}
+                onClick={() => setZoom((z) => Math.max(0.38, Number((z - 0.1).toFixed(2))))}
                 className="rounded p-1 text-surface-300 hover:bg-surface-800"
                 title="Zoom out"
               >
@@ -433,7 +461,7 @@ export function JourneyMapView() {
               </span>
               <button
                 type="button"
-                onClick={() => setZoom((z) => Math.min(1.35, Number((z + 0.1).toFixed(2))))}
+                onClick={() => setZoom((z) => Math.min(1.6, Number((z + 0.1).toFixed(2))))}
                 className="rounded p-1 text-surface-300 hover:bg-surface-800"
                 title="Zoom in"
               >
@@ -449,6 +477,24 @@ export function JourneyMapView() {
               </button>
             </div>
           </div>
+        </div>
+
+        {/* 7-Era Quick Jump Bar */}
+        <div className="mt-3 flex flex-wrap items-center gap-1.5">
+          <span className="mr-1 text-[11px] font-semibold text-surface-400 uppercase">
+            Jump to Era:
+          </span>
+          {JOURNEY_ERAS.map((era, idx) => (
+            <button
+              key={era.id}
+              type="button"
+              onClick={() => jumpToEra(era.id)}
+              className="rounded-md border border-surface-700/90 bg-surface-950/75 px-2 py-1 text-[11px] text-surface-200 transition hover:border-primary-400 hover:text-primary-200"
+            >
+              <span className="mr-1 text-primary-400/80">{idx}.</span>
+              {era.shortLabel}
+            </button>
+          ))}
         </div>
 
         <div className="mt-3">
@@ -497,12 +543,11 @@ export function JourneyMapView() {
           onMouseMove={handleMouseMove}
           onMouseUp={handleMouseUp}
           onMouseLeave={handleMouseUp}
-          className={`osrs-panel relative h-[590px] overflow-hidden rounded-xl select-none xl:col-span-8 ${
+          className={`osrs-panel relative h-[620px] overflow-hidden rounded-xl select-none xl:col-span-8 ${
             isDragging ? 'cursor-grabbing' : 'cursor-grab'
           }`}
           style={{
-            backgroundImage:
-              'radial-gradient(rgba(212, 155, 36, 0.08) 1px, transparent 1px)',
+            backgroundImage: 'radial-gradient(rgba(212, 155, 36, 0.08) 1px, transparent 1px)',
             backgroundSize: '24px 24px',
           }}
         >
@@ -515,13 +560,13 @@ export function JourneyMapView() {
             }}
             className="relative"
           >
-            {/* Stage Background Columns */}
-            {JOURNEY_STAGES.map((st, idx) => {
-              const left = PAD_X + st.cols[0] * COL_STEP - 14;
-              const width = (st.cols[1] - st.cols[0]) * COL_STEP + NODE_W + 28;
+            {/* 7 Era Background Columns */}
+            {JOURNEY_ERAS.map((era, idx) => {
+              const left = PAD_X + era.cols[0] * COL_STEP - 14;
+              const width = (era.cols[1] - era.cols[0]) * COL_STEP + NODE_W + 28;
               return (
                 <div
-                  key={st.stage}
+                  key={era.id}
                   style={{ left, top: 10, width, height: CANVAS_H - 20 }}
                   className={`pointer-events-none absolute rounded-xl border ${
                     idx % 2 === 0
@@ -530,7 +575,7 @@ export function JourneyMapView() {
                   }`}
                 >
                   <div className="px-3 py-2 font-display text-xs font-bold tracking-wider text-primary-400/90 uppercase">
-                    {st.label}
+                    {era.label}
                   </div>
                 </div>
               );
@@ -592,10 +637,12 @@ export function JourneyMapView() {
 
                 const isHighlighted =
                   selectedId !== null &&
-                  ((activeNodes.has(edge.from) &&
-                    activeNodes.has(edge.to) &&
-                    ((ancestors.has(edge.from) && (ancestors.has(edge.to) || edge.to === selectedId)) ||
-                      ((descendants.has(edge.to) && (descendants.has(edge.from) || edge.from === selectedId))))));
+                  activeNodes.has(edge.from) &&
+                  activeNodes.has(edge.to) &&
+                  ((ancestors.has(edge.from) &&
+                    (ancestors.has(edge.to) || edge.to === selectedId)) ||
+                    (descendants.has(edge.to) &&
+                      (descendants.has(edge.from) || edge.from === selectedId)));
 
                 const bothDone = from.state === 'completed' && to.state === 'completed';
                 const nextStepEdge =
@@ -604,18 +651,18 @@ export function JourneyMapView() {
 
                 let stroke = '#534536';
                 let marker = 'url(#arrow-muted)';
-                let strokeWidth = 1.75;
-                let opacity = selectedId ? 0.16 : 0.6;
+                let strokeWidth = 1.65;
+                let opacity = selectedId ? 0.14 : 0.55;
 
                 if (bothDone) {
                   stroke = '#22b058';
                   marker = 'url(#arrow-green)';
-                  opacity = selectedId ? (isHighlighted ? 0.95 : 0.2) : 0.75;
+                  opacity = selectedId ? (isHighlighted ? 0.95 : 0.18) : 0.72;
                 } else if (nextStepEdge) {
                   stroke = '#e5b134';
                   marker = 'url(#arrow-gold)';
-                  strokeWidth = 2.25;
-                  opacity = selectedId ? (isHighlighted ? 1 : 0.25) : 0.9;
+                  strokeWidth = 2.2;
+                  opacity = selectedId ? (isHighlighted ? 1 : 0.22) : 0.88;
                 }
 
                 if (isHighlighted) {
@@ -672,7 +719,9 @@ export function JourneyMapView() {
                     height: NODE_H,
                   }}
                   className={`absolute flex flex-col justify-between rounded-lg border px-2.5 py-2 text-left transition duration-150 hover:z-20 hover:scale-[1.03] ${stateClasses} ${
-                    isSelected ? 'z-20 ring-2 ring-primary-300 ring-offset-2 ring-offset-surface-950' : 'z-10'
+                    isSelected
+                      ? 'z-20 ring-2 ring-primary-300 ring-offset-2 ring-offset-surface-950'
+                      : 'z-10'
                   } ${dimmed ? 'opacity-25' : 'opacity-100'}`}
                 >
                   <div className="flex items-center justify-between gap-1">
@@ -725,7 +774,7 @@ export function JourneyMapView() {
                     {selectedMeta.state.replace('_', ' ')}
                   </span>
                   <span className="badge preset-tonal-surface text-[10px] uppercase">
-                    {selectedMeta.node.kind} • {selectedMeta.node.stage}
+                    {selectedMeta.node.kind} • {selectedMeta.node.era}
                   </span>
                   {typeof selectedMeta.kc === 'number' && selectedMeta.kc > 0 && (
                     <span className="badge preset-tonal-tertiary text-[10px] font-bold">
@@ -759,11 +808,16 @@ export function JourneyMapView() {
                       Missing Requirements
                     </div>
                     <div className="flex flex-wrap gap-1 text-[11px]">
-                      {selectedMeta.missingSkills.map((ms) => (
+                      {selectedMeta.missingSkills.slice(0, 8).map((ms) => (
                         <span key={ms.skill} className="badge preset-tonal-warning">
                           {ms.required} {ms.skill} (have {ms.current})
                         </span>
                       ))}
+                      {selectedMeta.missingSkills.length > 8 && (
+                        <span className="badge preset-tonal-surface">
+                          +{selectedMeta.missingSkills.length - 8} more skills
+                        </span>
+                      )}
                       {selectedMeta.missingQuests.map((mq) => (
                         <span key={mq} className="badge preset-tonal-error">
                           Quest: {mq}
@@ -888,7 +942,7 @@ export function JourneyMapView() {
                 Select any milestone on the map
               </p>
               <p className="mt-1 max-w-xs">
-                Click a quest, diary, gear item, or boss to highlight its full prerequisite and unlock chain.
+                Click a quest, milestone, diary, gear item, or boss to highlight its full prerequisite and unlock chain.
               </p>
             </div>
           )}
@@ -901,15 +955,18 @@ export function JourneyMapView() {
             <div className="flex flex-wrap gap-1.5">
               {resolvedList
                 .filter((m) => m.state === 'ready' || m.state === 'in_progress')
-                .slice(0, 6)
+                .slice(0, 8)
                 .map((m) => (
                   <button
                     key={m.node.id}
                     type="button"
                     onClick={() => {
                       setSelectedId(m.node.id);
-                      const targetX = NODE_BY_ID.get(m.node.id)?.col ?? 0;
-                      setPan({ x: Math.min(16, -(PAD_X + targetX * COL_STEP) * zoom + 120), y: 8 });
+                      const targetCol = NODE_BY_ID.get(m.node.id)?.col ?? 0;
+                      setPan({
+                        x: Math.min(14, -(PAD_X + targetCol * COL_STEP) * zoom + 120),
+                        y: 8,
+                      });
                     }}
                     className="badge preset-tonal-primary cursor-pointer text-[11px] hover:preset-filled-primary-500"
                   >

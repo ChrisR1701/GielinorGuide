@@ -22,6 +22,7 @@ export const SKILL_NAMES = [
   'firemaking',
   'woodcutting',
   'farming',
+  'sailing',
 ] as const;
 
 export type SkillName = (typeof SKILL_NAMES)[number];
@@ -77,10 +78,11 @@ export interface AccountProfile {
   skills: SkillMap;
   questStatuses: Record<string, QuestStatus>; // keyed by QuestNode.id
   completedDiaries: string[]; // keyed by DiaryMilestone.id
+  completedMilestones: string[]; // keyed by AccountMilestone.id
   ownedGear: string[]; // keyed by GearItem.id
   bossKcs: Record<string, number>; // keyed by WOM boss metric
   combatAchievementCount?: number;
-  pinnedGoalId?: string; // QuestNode.id | DiaryMilestone.id | BossMilestone.id
+  pinnedGoalId?: string; // QuestNode.id | DiaryMilestone.id | BossMilestone.id | AccountMilestone.id
   dailyCheckedAt: Record<string, string>; // dailyId -> ISO date YYYY-MM-DD
   customTasks: CustomTask[];
   syncStatus?: SyncStatus;
@@ -135,6 +137,25 @@ export interface DiaryMilestone {
   requires: Requirement;
 }
 
+export interface AccountMilestone {
+  id: string;
+  title: string;
+  wikiTitle: string;
+  wikiAnchor?: string;
+  stage: GameStage;
+  impact: number;
+  ironmanBoost?: number;
+  summary: string;
+  whyItMatters: string;
+  mainAdvice: string;
+  ironmanAdvice: string;
+  requires: Requirement;
+  /** If true, meeting all skill/quest/diary requirements automatically marks this milestone complete */
+  autoCompleteOnRequirements?: boolean;
+  /** Optional Combat Achievement count threshold to auto-complete */
+  autoCompleteAtCaCount?: number;
+}
+
 export type CombatStyle = 'melee' | 'ranged' | 'magic';
 export type GearSlot =
   | 'weapon'
@@ -154,7 +175,7 @@ export interface GearItem {
   wikiTitle: string;
   style: CombatStyle;
   slot: GearSlot;
-  tier: number; // 1 = early, 2 = early-mid, 3 = mid, 4 = mid-late, 5 = late
+  tier: number; // 1 = early, 2 = early-mid, 3 = mid, 4 = mid-late, 5 = late, 6 = endgame
   stage: GameStage;
   impact: number;
   ironmanBoost?: number;
@@ -193,7 +214,7 @@ export interface BossMilestone {
   wikiTitle: string;
   womMetric: string; // metric key in Wise Old Man latestSnapshot.data.bosses
   stage: GameStage;
-  tier: number; // 1..6 progression ladder order
+  tier: number; // 1..6 progression ladder order (Easy -> Grandmaster)
   impact: number;
   summary: string;
   whyItMatters: string;
@@ -256,7 +277,7 @@ export interface GoalStep {
 export interface GoalPath {
   goalId: string;
   title: string;
-  category: 'quest' | 'diary' | 'boss';
+  category: 'quest' | 'diary' | 'boss' | 'milestone';
   wikiUrl: string;
   whyItMatters: string;
   completedSteps: number;

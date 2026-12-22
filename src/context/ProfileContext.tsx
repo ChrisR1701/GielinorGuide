@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import { PROFILE_PRESETS } from '../data/presets';
-import { xpForLevel } from '../lib/combat';
+import { createBaseSkills, xpForLevel } from '../lib/combat';
 import { syncPlayerAccount } from '../lib/sync';
 import type {
   AccountMode,
@@ -17,22 +17,32 @@ function getTodayIsoDate(): string {
   return new Date().toISOString().slice(0, 10);
 }
 
+function hydrateProfile(parsed: Partial<AccountProfile>): AccountProfile {
+  const base = PROFILE_PRESETS[0].create();
+  return {
+    ...base,
+    ...parsed,
+    skills: {
+      ...createBaseSkills(),
+      ...(parsed.skills ?? {}),
+    },
+    dailyCheckedAt: parsed.dailyCheckedAt ?? {},
+    customTasks: parsed.customTasks ?? [],
+    bossKcs: parsed.bossKcs ?? {},
+    questStatuses: parsed.questStatuses ?? {},
+    completedDiaries: parsed.completedDiaries ?? [],
+    completedMilestones: parsed.completedMilestones ?? [],
+    ownedGear: parsed.ownedGear ?? [],
+  };
+}
+
 function loadInitialProfile(): AccountProfile {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
-      const parsed = JSON.parse(raw) as AccountProfile;
+      const parsed = JSON.parse(raw) as Partial<AccountProfile>;
       if (parsed && parsed.skills && parsed.accountMode) {
-        return {
-          ...PROFILE_PRESETS[0].create(),
-          ...parsed,
-          dailyCheckedAt: parsed.dailyCheckedAt ?? {},
-          customTasks: parsed.customTasks ?? [],
-          bossKcs: parsed.bossKcs ?? {},
-          questStatuses: parsed.questStatuses ?? {},
-          completedDiaries: parsed.completedDiaries ?? [],
-          ownedGear: parsed.ownedGear ?? [],
-        };
+        return hydrateProfile(parsed);
       }
     }
   } catch {
@@ -50,6 +60,7 @@ interface ProfileContextValue {
   setSkillLevel: (skill: SkillName, level: number) => void;
   cycleQuestStatus: (questId: string, nextStatus?: QuestStatus) => void;
   toggleDiary: (diaryId: string) => void;
+  toggleMilestone: (milestoneId: string) => void;
   toggleGear: (gearId: string) => void;
   setBossKc: (womMetric: string, kc: number) => void;
   setPinnedGoal: (goalId: string | undefined) => void;
@@ -155,6 +166,18 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
     });
   };
 
+  const toggleMilestone = (milestoneId: string) => {
+    setProfile((prev) => {
+      const exists = prev.completedMilestones.includes(milestoneId);
+      return {
+        ...prev,
+        completedMilestones: exists
+          ? prev.completedMilestones.filter((id) => id !== milestoneId)
+          : [...prev.completedMilestones, milestoneId],
+      };
+    });
+  };
+
   const toggleGear = (gearId: string) => {
     setProfile((prev) => {
       const exists = prev.ownedGear.includes(gearId);
@@ -235,14 +258,11 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
 
   const importProfileJson = (rawJson: string): { ok: boolean; error?: string } => {
     try {
-      const parsed = JSON.parse(rawJson) as AccountProfile;
+      const parsed = JSON.parse(rawJson) as Partial<AccountProfile>;
       if (!parsed || typeof parsed !== 'object' || !parsed.skills) {
         return { ok: false, error: 'Invalid GielinorGuide profile JSON.' };
       }
-      setProfile({
-        ...PROFILE_PRESETS[0].create(),
-        ...parsed,
-      });
+      setProfile(hydrateProfile(parsed));
       return { ok: true };
     } catch {
       return { ok: false, error: 'Could not parse JSON. Check the file contents.' };
@@ -262,6 +282,7 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
         setSkillLevel,
         cycleQuestStatus,
         toggleDiary,
+        toggleMilestone,
         toggleGear,
         setBossKc,
         setPinnedGoal,

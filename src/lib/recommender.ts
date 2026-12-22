@@ -1,9 +1,11 @@
 import { BOSSES } from '../data/bosses';
 import { DAILIES } from '../data/dailies';
 import { GEAR_ITEMS } from '../data/gear';
+import { ACCOUNT_MILESTONES } from '../data/milestones';
 import { DIARIES, QUESTS } from '../data/quests';
 import { SKILL_GUIDES } from '../data/skills';
 import type {
+  AccountMilestone,
   AccountProfile,
   ActivityIntensity,
   DailyActivity,
@@ -23,6 +25,7 @@ import { getWikiUrl } from './wiki';
 const QUEST_BY_ID = new Map(QUESTS.map((q) => [q.id, q]));
 const DIARY_BY_ID = new Map(DIARIES.map((d) => [d.id, d]));
 const BOSS_BY_ID = new Map(BOSSES.map((b) => [b.id, b]));
+const MILESTONE_BY_ID = new Map(ACCOUNT_MILESTONES.map((m) => [m.id, m]));
 const SKILL_BY_NAME = new Map(SKILL_GUIDES.map((s) => [s.skill, s]));
 
 const STAGE_ORDER: Record<GameStage, number> = {
@@ -414,16 +417,34 @@ export function getDailiesStatus(profile: AccountProfile): DailyStatus[] {
   });
 }
 
+export function isMilestoneCompleted(
+  milestone: AccountMilestone,
+  profile: AccountProfile,
+): boolean {
+  if (profile.completedMilestones.includes(milestone.id)) return true;
+  if (
+    typeof milestone.autoCompleteAtCaCount === 'number' &&
+    (profile.combatAchievementCount ?? 0) >= milestone.autoCompleteAtCaCount
+  ) {
+    return true;
+  }
+  if (milestone.autoCompleteOnRequirements) {
+    return evaluateRequirements(milestone.requires, profile).met;
+  }
+  return false;
+}
+
 /**
  * Recursively resolves all unmet quest, diary, and skill prerequisites for any pinned goal
- * (Quest, Diary, or Boss) without cycles.
+ * (Quest, Diary, Boss, or Account Milestone) without cycles.
  */
 export function resolveGoalPath(goalId: string, profile: AccountProfile): GoalPath | null {
   const questTarget = QUEST_BY_ID.get(goalId);
   const diaryTarget = DIARY_BY_ID.get(goalId);
   const bossTarget = BOSS_BY_ID.get(goalId);
+  const milestoneTarget = MILESTONE_BY_ID.get(goalId);
 
-  const target = questTarget ?? diaryTarget ?? bossTarget;
+  const target = questTarget ?? diaryTarget ?? bossTarget ?? milestoneTarget;
   if (!target) return null;
 
   const visitedQuests = new Set<string>();
@@ -497,7 +518,9 @@ export function resolveGoalPath(goalId: string, profile: AccountProfile): GoalPa
     ? profile.questStatuses[questTarget.id] === 2
     : diaryTarget
       ? profile.completedDiaries.includes(diaryTarget.id)
-      : (profile.bossKcs[bossTarget!.womMetric] ?? 0) > 0;
+      : milestoneTarget
+        ? isMilestoneCompleted(milestoneTarget, profile)
+        : (profile.bossKcs[bossTarget!.womMetric] ?? 0) > 0;
 
   const goalInProgress = questTarget ? profile.questStatuses[questTarget.id] === 1 : false;
 
@@ -505,11 +528,15 @@ export function resolveGoalPath(goalId: string, profile: AccountProfile): GoalPa
     ? questTarget.title
     : diaryTarget
       ? diaryTarget.title
-      : bossTarget!.name;
+      : milestoneTarget
+        ? milestoneTarget.title
+        : bossTarget!.name;
 
   const wikiUrl = diaryTarget
     ? getWikiUrl(diaryTarget.wikiTitle, diaryTarget.wikiAnchor)
-    : getWikiUrl(target.wikiTitle);
+    : milestoneTarget
+      ? getWikiUrl(milestoneTarget.wikiTitle, milestoneTarget.wikiAnchor)
+      : getWikiUrl(target.wikiTitle);
 
   steps.push({
     id: `goal:${goalId}`,
@@ -528,7 +555,7 @@ export function resolveGoalPath(goalId: string, profile: AccountProfile): GoalPa
   return {
     goalId,
     title,
-    category: questTarget ? 'quest' : diaryTarget ? 'diary' : 'boss',
+    category: questTarget ? 'quest' : diaryTarget ? 'diary' : milestoneTarget ? 'milestone' : 'boss',
     wikiUrl,
     whyItMatters: target.whyItMatters,
     completedSteps,

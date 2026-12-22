@@ -8,10 +8,10 @@ import {
 } from '../combat';
 
 describe('OSRS combat and XP math', () => {
-  it('computes combat level 3 and total level 32 for a fresh account', () => {
+  it('computes combat level 3 and total level 33 for a fresh 24-skill account', () => {
     const fresh = createBaseSkills();
     expect(calculateCombatLevel(fresh)).toBe(3);
-    expect(calculateTotalLevel(fresh)).toBe(32);
+    expect(calculateTotalLevel(fresh)).toBe(33);
   });
 
   it('computes combat level 126 for a maxed account', () => {
