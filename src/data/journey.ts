@@ -1520,4 +1520,447 @@ export function computeBranchTreeLayout(
   };
 }
 
+export type ProgressionStageId =
+  | 'very-early'
+  | 'early'
+  | 'early-mid'
+  | 'mid-late'
+  | 'late'
+  | 'endgame';
+
+export interface ProgressionStageMeta {
+  id: ProgressionStageId;
+  order: number;
+  shortLabel: string;
+  label: string;
+  combatRange: string;
+  summary: string;
+  accent: string;
+}
+
+export const PROGRESSION_STAGES: ProgressionStageMeta[] = [
+  {
+    id: 'very-early',
+    order: 1,
+    shortLabel: 'Very Early',
+    label: 'Very Early Game',
+    combatRange: 'Combat 3–40',
+    summary: 'Lumbridge Spawn, Stronghold 10k, Waterfall XP skips, Ardy Cloak, Ava’s, Varlamore & Sailing unlock',
+    accent: '#46bcb9',
+  },
+  {
+    id: 'early',
+    order: 2,
+    shortLabel: 'Early Game',
+    label: 'Early Game',
+    combatRange: 'Combat 40–70',
+    summary: '43 Prayer, Fairy Rings, Fossil Island, Graceful, Iban’s Staff, Scurrius, Barrows & Dragon Defender',
+    accent: '#45ca76',
+  },
+  {
+    id: 'early-mid',
+    order: 3,
+    shortLabel: 'Early-Mid',
+    label: 'Early-Mid Game',
+    combatRange: 'Combat 70–90',
+    summary: 'Monkey Madness I, Barrows Gloves, Moons of Peril, Royal Titans prayers, Piety, Ancients & Thralls',
+    accent: '#f0c654',
+  },
+  {
+    id: 'mid-late',
+    order: 4,
+    shortLabel: 'Mid-Late',
+    label: 'Mid-Late Game',
+    combatRange: 'Combat 90–108',
+    summary: 'Fire Cape, 83 Max POH, Song of the Elves (Bowfa), Dragon Slayer II, MM2 Zenytes & Quest Cape',
+    accent: '#e8775f',
+  },
+  {
+    id: 'late',
+    order: 5,
+    shortLabel: 'Late Game',
+    label: 'Late Game',
+    combatRange: 'Combat 108–122',
+    summary: 'While Guthix Sleeps (Synapses), Desert Treasure II, Araxxor, Hydra, Yama Oathplate & Nex Torva',
+    accent: '#a78bfa',
+  },
+  {
+    id: 'endgame',
+    order: 6,
+    shortLabel: 'Endgame',
+    label: 'Endgame & Grandmaster',
+    combatRange: 'Combat 122–126',
+    summary: 'All 4 Raids (ToA, CoX, ToB, Archive), Doom of Mokhaiotl, Colosseum Quiver, Inferno, Blorva & Max Cape',
+    accent: '#f59e0b',
+  },
+];
+
+export const STAGE_INDEX_BY_ID = new Map<ProgressionStageId, number>(
+  PROGRESSION_STAGES.map((s, idx) => [s.id, idx]),
+);
+
+/**
+ * Explicit mapping of every Wiki-verified progression node into its true OSRS Game Stage
+ * (guaranteed monotonic: no node has a parent in a later stage).
+ */
+export const NODE_PROGRESSION_STAGE: Record<string, ProgressionStageId> = {
+  // Stage 1: Very Early Game (15 nodes)
+  'lumbridge-spawn': 'very-early',
+  'stronghold-of-security': 'very-early',
+  'ardougne-easy': 'very-early',
+  'the-ides-of-milk': 'very-early',
+  brutus: 'very-early',
+  mooleta: 'very-early',
+  pandemonium: 'very-early',
+  'waterfall-quest': 'very-early',
+  'tree-gnome-village': 'very-early',
+  'the-grand-tree': 'very-early',
+  'priest-in-peril': 'very-early',
+  'nature-spirit': 'very-early',
+  'animal-magnetism': 'very-early',
+  'avas-accumulator': 'very-early',
+  'children-of-the-sun': 'very-early',
+
+  // Stage 2: Early Game (15 nodes)
+  'prayer-43': 'early',
+  scurrius: 'early',
+  'dragon-defender': 'early',
+  'fighter-torso': 'early',
+  'graceful-outfit': 'early',
+  'fairytale-i': 'early',
+  'fairytale-ii': 'early',
+  'bone-voyage': 'early',
+  'temple-of-the-eye': 'early',
+  'poh-50': 'early',
+  'underground-pass': 'early',
+  'ibans-staff': 'early',
+  barrows: 'early',
+  'medium-cas': 'early',
+  'morytania-hard': 'early',
+
+  // Stage 3: Early-Mid Game (20 nodes)
+  'monkey-madness-i': 'early-mid',
+  'dragon-scimitar': 'early-mid',
+  'recipe-for-disaster': 'early-mid',
+  'barrows-gloves': 'early-mid',
+  'kings-ransom': 'early-mid',
+  'piety-prayer': 'early-mid',
+  'royal-titans': 'early-mid',
+  'royal-titans-prayers': 'early-mid',
+  'twinflame-staff': 'early-mid',
+  'perilous-moons': 'early-mid',
+  'moons-of-peril': 'early-mid',
+  'blood-moon-tassets': 'early-mid',
+  'the-hueycoatl': 'early-mid',
+  'the-heart-of-darkness': 'early-mid',
+  amoxliatl: 'early-mid',
+  'desert-treasure-i': 'early-mid',
+  'defender-of-varrock': 'early-mid',
+  'a-kingdom-divided': 'early-mid',
+  'troubled-tortugans': 'early-mid',
+  'shellbane-gryphon': 'early-mid',
+
+  // Stage 4: Mid-Late Game (18 nodes)
+  'tztok-jad': 'mid-late',
+  'fire-cape': 'mid-late',
+  'max-poh-83': 'mid-late',
+  'monkey-madness-ii': 'mid-late',
+  'necklace-of-anguish': 'mid-late',
+  'beneath-cursed-sands': 'mid-late',
+  'dragon-slayer-ii': 'mid-late',
+  vorkath: 'mid-late',
+  'avas-assembler': 'mid-late',
+  'sins-of-the-father': 'mid-late',
+  'the-blood-moon-rises': 'mid-late',
+  'song-of-the-elves': 'mid-late',
+  'corrupted-gauntlet': 'mid-late',
+  'bow-of-faerdhinen': 'mid-late',
+  'quest-point-cape': 'mid-late',
+  'secrets-of-the-north': 'mid-late',
+  'phantom-muspah': 'mid-late',
+  'fallen-from-grace': 'mid-late',
+
+  // Stage 5: Late Game (15 nodes)
+  'while-guthix-sleeps': 'late',
+  'tormented-demons': 'late',
+  emberlight: 'late',
+  'desert-treasure-ii': 'late',
+  'dt2-bosses': 'late',
+  'the-final-dawn': 'late',
+  zulrah: 'late',
+  araxxor: 'late',
+  'amulet-of-rancour': 'late',
+  'alchemical-hydra': 'late',
+  'ferocious-gloves': 'late',
+  yama: 'late',
+  'oathplate-chest': 'late',
+  nex: 'late',
+  'lumbridge-elite': 'late',
+
+  // Stage 6: Endgame & Grandmaster (21 nodes)
+  'tombs-of-amascut': 'endgame',
+  'osmumtens-fang': 'endgame',
+  'tumekens-shadow': 'endgame',
+  'chambers-of-xeric': 'endgame',
+  'rigour-augury': 'endgame',
+  'twisted-bow': 'endgame',
+  'theatre-of-blood': 'endgame',
+  'scythe-of-vitur': 'endgame',
+  'the-fractured-archive': 'endgame',
+  'doom-of-mokhaiotl': 'endgame',
+  'avernic-treads': 'endgame',
+  'eye-of-ayak': 'endgame',
+  'confliction-gauntlets': 'endgame',
+  'sol-heredit': 'endgame',
+  'dizanas-quiver': 'endgame',
+  'tzkal-zuk': 'endgame',
+  'infernal-cape': 'endgame',
+  'grandmaster-cas': 'endgame',
+  'awakened-dt2-blorva': 'endgame',
+  'yama-contracts-radiant': 'endgame',
+  'max-cape': 'endgame',
+};
+
+export function getNodeProgressionStage(nodeId: string): ProgressionStageId {
+  return NODE_PROGRESSION_STAGE[nodeId] ?? 'very-early';
+}
+
+export interface StageTreeLayout extends UpgradeTreeLayout {
+  stage: ProgressionStageMeta;
+  /** For entry nodes of this stage whose parent lives in an earlier stage */
+  incomingFromById: Map<string, { parentNode: UpgradeTreeNodeDef; parentStage: ProgressionStageMeta }>;
+  /** For nodes in this stage that unlock children in later stages */
+  outgoingNextStageById: Map<string, Array<{ childNode: UpgradeTreeNodeDef; childStage: ProgressionStageMeta }>>;
+}
+
+export const STAGE_TREE_METRICS = {
+  nodeW: 204,
+  nodeH: 64,
+  stepX: 274,
+  slotY: 96,
+  padX: 110,
+  padY: 84,
+};
+
+const STAGE_META_BY_ID = new Map(PROGRESSION_STAGES.map((s) => [s.id, s]));
+
+/**
+ * Computes a clean, spacious, organic left-to-right progression tree for a single OSRS Game Stage.
+ * Entry milestones from earlier stages anchor cleanly on the left and fan out into this stage's upgrades.
+ */
+export function computeStageTreeLayout(
+  stageId: ProgressionStageId,
+  collapsedIds: ReadonlySet<string> = new Set(),
+): StageTreeLayout {
+  const stage = STAGE_META_BY_ID.get(stageId) ?? PROGRESSION_STAGES[0];
+  const stageNodes = UPGRADE_TREE_NODES.filter((n) => getNodeProgressionStage(n.id) === stage.id);
+  const stageNodeIds = new Set(stageNodes.map((n) => n.id));
+
+  const childrenInStage = new Map<string, UpgradeTreeNodeDef[]>();
+  const incomingFromById = new Map<
+    string,
+    { parentNode: UpgradeTreeNodeDef; parentStage: ProgressionStageMeta }
+  >();
+  const outgoingNextStageById = new Map<
+    string,
+    Array<{ childNode: UpgradeTreeNodeDef; childStage: ProgressionStageMeta }>
+  >();
+
+  for (const node of stageNodes) {
+    if (node.parentId && stageNodeIds.has(node.parentId)) {
+      const list = childrenInStage.get(node.parentId) ?? [];
+      list.push(node);
+      childrenInStage.set(node.parentId, list);
+    } else if (node.parentId) {
+      const pNode = NODE_BY_ID_MAP.get(node.parentId);
+      if (pNode) {
+        const pStage = STAGE_META_BY_ID.get(getNodeProgressionStage(pNode.id))!;
+        incomingFromById.set(node.id, { parentNode: pNode, parentStage: pStage });
+      }
+    }
+  }
+
+  // Track children in later stages unlocked by nodes inside this stage
+  for (const node of UPGRADE_TREE_NODES) {
+    if (!node.parentId) continue;
+    if (stageNodeIds.has(node.parentId) && !stageNodeIds.has(node.id)) {
+      const cStage = STAGE_META_BY_ID.get(getNodeProgressionStage(node.id))!;
+      const list = outgoingNextStageById.get(node.parentId) ?? [];
+      list.push({ childNode: node, childStage: cStage });
+      outgoingNextStageById.set(node.parentId, list);
+    }
+  }
+
+  const totalDescCache = new Map<string, number>();
+  function countIntraDescendants(id: string): number {
+    if (totalDescCache.has(id)) return totalDescCache.get(id)!;
+    const kids = childrenInStage.get(id) ?? [];
+    let sum = kids.length;
+    for (const k of kids) sum += countIntraDescendants(k.id);
+    totalDescCache.set(id, sum);
+    return sum;
+  }
+  for (const n of stageNodes) countIntraDescendants(n.id);
+
+  // Entry roots for this stage (either global root or parent lies in an earlier stage)
+  const entryRoots = stageNodes
+    .filter((n) => !n.parentId || !stageNodeIds.has(n.parentId))
+    .sort((a, b) => countIntraDescendants(b.id) - countIntraDescendants(a.id));
+
+  const spanCache = new Map<string, number>();
+  function visibleSpan(id: string): number {
+    if (spanCache.has(id)) return spanCache.get(id)!;
+    const kids = collapsedIds.has(id) ? [] : (childrenInStage.get(id) ?? []);
+    if (kids.length === 0) {
+      spanCache.set(id, 1);
+      return 1;
+    }
+    let total = 0;
+    for (const k of kids) total += visibleSpan(k.id);
+    const clusterGap = kids.length > 1 ? (kids.length - 1) * 0.2 : 0;
+    const span = Math.max(1, total + clusterGap);
+    spanCache.set(id, span);
+    return span;
+  }
+
+  function hashOffset(id: string, salt: number, amplitude: number): number {
+    let hash = salt;
+    for (let i = 0; i < id.length; i++) hash = (hash * 31 + id.charCodeAt(i)) | 0;
+    const mod = amplitude * 2 + 1;
+    return (Math.abs(hash) % mod) - amplitude;
+  }
+
+  interface RawPos {
+    node: UpgradeTreeNodeDef;
+    cx: number;
+    cy: number;
+    depth: number;
+  }
+
+  const rawNodes: RawPos[] = [];
+  const edges: Array<{ from: string; to: string }> = [];
+
+  function placeNode(node: UpgradeTreeNodeDef, depth: number, topUnits: number): number {
+    const kids = collapsedIds.has(node.id) ? [] : (childrenInStage.get(node.id) ?? []);
+    const xJitter = depth === 0 ? 0 : hashOffset(node.id, 19, 12);
+    const cx = depth * STAGE_TREE_METRICS.stepX + xJitter;
+
+    if (kids.length === 0) {
+      const yJitter = depth === 0 ? 0 : hashOffset(node.id, 47, 7);
+      const cy = (topUnits + 0.5) * STAGE_TREE_METRICS.slotY + yJitter;
+      rawNodes.push({ node, cx, cy, depth });
+      return cy;
+    }
+
+    let cursor = topUnits;
+    const childYs: number[] = [];
+    for (let i = 0; i < kids.length; i++) {
+      const kid = kids[i];
+      edges.push({ from: node.id, to: kid.id });
+      const kidSpan = visibleSpan(kid.id);
+      const kidY = placeNode(kid, depth + 1, cursor);
+      childYs.push(kidY);
+      cursor += kidSpan + (i < kids.length - 1 ? 0.2 : 0);
+    }
+
+    const cy = (childYs[0] + childYs[childYs.length - 1]) / 2;
+    rawNodes.push({ node, cx, cy, depth });
+    return cy;
+  }
+
+  // Stack entry-root chains vertically with clean breathing room between independent chains
+  let rootCursor = 0;
+  for (let i = 0; i < entryRoots.length; i++) {
+    const root = entryRoots[i];
+    const span = visibleSpan(root.id);
+    placeNode(root, 0, rootCursor);
+    rootCursor += span + (i < entryRoots.length - 1 ? 0.35 : 0);
+  }
+
+  // Deterministic pairwise collision relaxation guaranteeing zero overlaps
+  const minDx = STAGE_TREE_METRICS.nodeW + 28;
+  const minDy = STAGE_TREE_METRICS.nodeH + 22;
+
+  for (let iter = 0; iter < 60; iter++) {
+    let moved = false;
+    for (let i = 0; i < rawNodes.length; i++) {
+      const a = rawNodes[i];
+      for (let j = i + 1; j < rawNodes.length; j++) {
+        const b = rawNodes[j];
+        const dx = b.cx - a.cx;
+        const dy = b.cy - a.cy;
+        const overlapX = minDx - Math.abs(dx);
+        const overlapY = minDy - Math.abs(dy);
+        if (overlapX > 0 && overlapY > 0) {
+          moved = true;
+          if (overlapY <= overlapX) {
+            const sign = dy === 0 ? (j % 2 === 0 ? 1 : -1) : Math.sign(dy);
+            const push = overlapY / 2 + 1.5;
+            a.cy -= sign * push;
+            b.cy += sign * push;
+          } else {
+            const sign = dx === 0 ? (j % 2 === 0 ? 1 : -1) : Math.sign(dx);
+            const push = overlapX / 2 + 1.5;
+            if (a.depth > 0) a.cx -= sign * push;
+            if (b.depth > 0) b.cx += sign * push;
+          }
+        }
+      }
+    }
+    if (!moved) break;
+  }
+
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (const r of rawNodes) {
+    minX = Math.min(minX, r.cx - STAGE_TREE_METRICS.nodeW / 2);
+    maxX = Math.max(maxX, r.cx + STAGE_TREE_METRICS.nodeW / 2);
+    minY = Math.min(minY, r.cy - STAGE_TREE_METRICS.nodeH / 2);
+    maxY = Math.max(maxY, r.cy + STAGE_TREE_METRICS.nodeH / 2);
+  }
+
+  const shiftX = -minX + STAGE_TREE_METRICS.padX;
+  const shiftY = -minY + STAGE_TREE_METRICS.padY;
+
+  const positioned: PositionedTreeNode[] = rawNodes.map((r) => {
+    const cx = r.cx + shiftX;
+    const cy = r.cy + shiftY;
+    const directChildCount = (childrenInStage.get(r.node.id) ?? []).length;
+    const totalDescendantCount = totalDescCache.get(r.node.id) ?? 0;
+    return {
+      node: r.node,
+      cx,
+      cy,
+      x: cx - STAGE_TREE_METRICS.nodeW / 2,
+      y: cy - STAGE_TREE_METRICS.nodeH / 2,
+      angle: 0,
+      depth: r.depth,
+      directChildCount,
+      totalDescendantCount,
+      isKeystone: directChildCount >= 2 || r.node.parentId === null,
+    };
+  });
+
+  const width = Math.ceil(maxX - minX + STAGE_TREE_METRICS.padX * 2);
+  const height = Math.ceil(maxY - minY + STAGE_TREE_METRICS.padY * 2);
+
+  return {
+    stage,
+    incomingFromById,
+    outgoingNextStageById,
+    nodes: positioned,
+    edges,
+    width,
+    height,
+    centerX: width / 2,
+    centerY: height / 2,
+    ringRadii: [],
+    nodeW: STAGE_TREE_METRICS.nodeW,
+    nodeH: STAGE_TREE_METRICS.nodeH,
+  };
+}
+
+
 

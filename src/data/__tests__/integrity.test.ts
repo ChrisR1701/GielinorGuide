@@ -4,8 +4,13 @@ import { DAILIES } from '../dailies';
 import { GEAR_ITEMS } from '../gear';
 import {
   computeBranchTreeLayout,
+  computeStageTreeLayout,
   computeUpgradeTreeLayout,
   getAncestorTrail,
+  getNodeProgressionStage,
+  NODE_PROGRESSION_STAGE,
+  PROGRESSION_STAGES,
+  STAGE_INDEX_BY_ID,
   UPGRADE_BRANCHES,
   UPGRADE_TREE_NODES,
 } from '../journey';
@@ -180,6 +185,54 @@ describe('OSRS progression dataset integrity', () => {
     const totalNonRoot = UPGRADE_TREE_NODES.filter((n) => n.parentId !== null).length;
     expect(coveredIds.size).toBe(totalNonRoot);
   });
+
+  it('maps every unlock monotonically into the 6 Progression Stages with zero overlaps per stage tree', () => {
+    // Every node must have an explicit stage assignment and never depend on a parent from a later stage
+    for (const node of UPGRADE_TREE_NODES) {
+      expect(
+        NODE_PROGRESSION_STAGE[node.id],
+        `Node "${node.id}" missing explicit NODE_PROGRESSION_STAGE entry`,
+      ).toBeDefined();
+
+      if (node.parentId) {
+        const parentIdx = STAGE_INDEX_BY_ID.get(getNodeProgressionStage(node.parentId))!;
+        const childIdx = STAGE_INDEX_BY_ID.get(getNodeProgressionStage(node.id))!;
+        expect(
+          parentIdx <= childIdx,
+          `Monotonic stage violation: "${node.id}" (stage ${childIdx}) has parent "${node.parentId}" in later stage ${parentIdx}`,
+        ).toBe(true);
+      }
+    }
+
+    const coveredIds = new Set<string>();
+    for (const stage of PROGRESSION_STAGES) {
+      const layout = computeStageTreeLayout(stage.id, new Set());
+      expect(layout.nodes.length).toBeGreaterThanOrEqual(12);
+
+      for (const p of layout.nodes) {
+        expect(coveredIds.has(p.node.id), `Duplicate node "${p.node.id}" across stages`).toBe(false);
+        coveredIds.add(p.node.id);
+      }
+
+      // Zero pairwise overlaps inside each stage tree
+      const pad = 12;
+      for (let i = 0; i < layout.nodes.length; i++) {
+        const a = layout.nodes[i];
+        for (let j = i + 1; j < layout.nodes.length; j++) {
+          const b = layout.nodes[j];
+          const ox = a.x < b.x + layout.nodeW + pad && a.x + layout.nodeW + pad > b.x;
+          const oy = a.y < b.y + layout.nodeH + pad && a.y + layout.nodeH + pad > b.y;
+          expect(
+            ox && oy,
+            `Stage "${stage.id}": "${a.node.id}" overlaps "${b.node.id}"`,
+          ).toBe(false);
+        }
+      }
+    }
+
+    expect(coveredIds.size).toBe(UPGRADE_TREE_NODES.length);
+  });
 });
+
 
 
