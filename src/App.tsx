@@ -1,16 +1,18 @@
 import { useState } from 'react';
-import { Compass, Hammer, ScrollText, Shield, Skull } from 'lucide-react';
+import { Compass, GitBranch, Hammer, ScrollText, Shield, Skull } from 'lucide-react';
 import { BossingView } from './components/BossingView';
 import { GearView } from './components/GearView';
 import { HeaderBar } from './components/HeaderBar';
+import { JourneyMapView } from './components/JourneyMapView';
 import { NextActionsView } from './components/NextActionsView';
 import { QuestsView } from './components/QuestsView';
 import { SkillingView } from './components/SkillingView';
 import { ProfileProvider } from './context/ProfileContext';
 
-type MainTab = 'next' | 'quests' | 'gear' | 'skilling' | 'bossing';
+type MainTab = 'journey' | 'next' | 'quests' | 'gear' | 'skilling' | 'bossing';
 
 const NAV_TABS: Array<{ id: MainTab; label: string; icon: typeof Compass }> = [
+  { id: 'journey', label: 'Journey Map', icon: GitBranch },
   { id: 'next', label: 'What To Do Next', icon: Compass },
   { id: 'quests', label: 'Quests & Diaries', icon: ScrollText },
   { id: 'gear', label: 'Gear Ladders', icon: Shield },
@@ -19,7 +21,7 @@ const NAV_TABS: Array<{ id: MainTab; label: string; icon: typeof Compass }> = [
 ];
 
 export function App() {
-  const [activeTab, setActiveTab] = useState<MainTab>('next');
+  const [activeTab, setActiveTab] = useState<MainTab>('journey');
 
   return (
     <ProfileProvider>
@@ -53,6 +55,7 @@ export function App() {
 
         {/* Main Content */}
         <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6">
+          {activeTab === 'journey' && <JourneyMapView />}
           {activeTab === 'next' && <NextActionsView />}
           {activeTab === 'quests' && <QuestsView />}
           {activeTab === 'gear' && <GearView />}

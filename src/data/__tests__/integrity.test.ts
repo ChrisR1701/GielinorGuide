@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { BOSSES } from '../bosses';
 import { DAILIES } from '../dailies';
 import { GEAR_ITEMS } from '../gear';
+import { JOURNEY_EDGES, JOURNEY_NODES } from '../journey';
 import { DIARIES, QUESTS } from '../quests';
 import { SKILL_GUIDES } from '../skills';
 import { SKILL_NAMES, type Requirement } from '../../types/osrs';
@@ -9,6 +10,8 @@ import { SKILL_NAMES, type Requirement } from '../../types/osrs';
 const VALID_SKILLS = new Set<string>(SKILL_NAMES);
 const QUEST_IDS = new Set(QUESTS.map((q) => q.id));
 const DIARY_IDS = new Set(DIARIES.map((d) => d.id));
+const GEAR_IDS = new Set(GEAR_ITEMS.map((g) => g.id));
+const BOSS_IDS = new Set(BOSSES.map((b) => b.id));
 
 function assertValidRequirement(req: Requirement, label: string) {
   if (req.skills) {
@@ -85,5 +88,38 @@ describe('OSRS progression dataset integrity', () => {
     }
 
     for (const q of QUESTS) dfs(q.id);
+  });
+
+  it('has a valid, acyclic Journey Map referencing only Wiki-verified items', () => {
+    const nodeIds = new Set<string>();
+    for (const node of JOURNEY_NODES) {
+      expect(nodeIds.has(node.id), `Duplicate journey node "${node.id}"`).toBe(false);
+      nodeIds.add(node.id);
+      if (node.kind === 'quest') expect(QUEST_IDS.has(node.refId), `Missing quest ${node.refId}`).toBe(true);
+      if (node.kind === 'diary') expect(DIARY_IDS.has(node.refId), `Missing diary ${node.refId}`).toBe(true);
+      if (node.kind === 'gear') expect(GEAR_IDS.has(node.refId), `Missing gear ${node.refId}`).toBe(true);
+      if (node.kind === 'boss') expect(BOSS_IDS.has(node.refId), `Missing boss ${node.refId}`).toBe(true);
+    }
+
+    const adj = new Map<string, string[]>();
+    for (const edge of JOURNEY_EDGES) {
+      expect(nodeIds.has(edge.from), `Unknown edge.from "${edge.from}"`).toBe(true);
+      expect(nodeIds.has(edge.to), `Unknown edge.to "${edge.to}"`).toBe(true);
+      const list = adj.get(edge.from) ?? [];
+      list.push(edge.to);
+      adj.set(edge.from, list);
+    }
+
+    const visiting = new Set<string>();
+    const visited = new Set<string>();
+    function dfs(id: string) {
+      expect(visiting.has(id), `Circular journey edge at "${id}"`).toBe(false);
+      if (visited.has(id)) return;
+      visiting.add(id);
+      for (const next of adj.get(id) ?? []) dfs(next);
+      visiting.delete(id);
+      visited.add(id);
+    }
+    for (const node of JOURNEY_NODES) dfs(node.id);
   });
 });
