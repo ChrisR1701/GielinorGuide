@@ -1,9 +1,9 @@
 import {
+  useEffect,
   useMemo,
   useRef,
   useState,
   type MouseEvent as ReactMouseEvent,
-  type WheelEvent as ReactWheelEvent,
 } from 'react';
 import { Progress } from '@skeletonlabs/skeleton-react';
 import {
@@ -308,13 +308,40 @@ export function JourneyMapView() {
     dragStartRef.current = null;
   };
 
-  const handleWheel = (e: ReactWheelEvent<HTMLDivElement>) => {
-    if (e.ctrlKey || e.metaKey) {
+  const zoomRef = useRef(zoom);
+  const panRef = useRef(pan);
+  zoomRef.current = zoom;
+  panRef.current = pan;
+
+  useEffect(() => {
+    const el = viewportRef.current;
+    if (!el) return;
+
+    const onWheel = (e: WheelEvent) => {
       e.preventDefault();
-      const delta = e.deltaY > 0 ? -0.08 : 0.08;
-      setZoom((z) => Math.max(0.5, Math.min(1.35, Number((z + delta).toFixed(2)))));
-    }
-  };
+      const rect = el.getBoundingClientRect();
+      const cursorX = e.clientX - rect.left;
+      const cursorY = e.clientY - rect.top;
+
+      const oldZoom = zoomRef.current;
+      const oldPan = panRef.current;
+      const factor = e.deltaY < 0 ? 1.1 : 0.9;
+      const nextZoom = Math.max(0.45, Math.min(1.6, Number((oldZoom * factor).toFixed(3))));
+      if (nextZoom === oldZoom) return;
+
+      const scaleRatio = nextZoom / oldZoom;
+      const nextPan = {
+        x: cursorX - (cursorX - oldPan.x) * scaleRatio,
+        y: cursorY - (cursorY - oldPan.y) * scaleRatio,
+      };
+
+      setZoom(nextZoom);
+      setPan(nextPan);
+    };
+
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, []);
 
   const jumpToStage = (stage: GameStage) => {
     const info = JOURNEY_STAGES.find((s) => s.stage === stage);
@@ -346,7 +373,7 @@ export function JourneyMapView() {
               </span>
             </div>
             <p className="text-xs text-surface-400">
-              Click any node to trace its prerequisite & unlock path. Double-click a node (or use the inspector) to mark progress. Drag to pan.
+              Click any node to trace its prerequisite & unlock path. Double-click to mark progress. Drag to pan • Scroll to zoom.
             </p>
           </div>
 
@@ -470,7 +497,6 @@ export function JourneyMapView() {
           onMouseMove={handleMouseMove}
           onMouseUp={handleMouseUp}
           onMouseLeave={handleMouseUp}
-          onWheel={handleWheel}
           className={`osrs-panel relative h-[590px] overflow-hidden rounded-xl select-none xl:col-span-8 ${
             isDragging ? 'cursor-grabbing' : 'cursor-grab'
           }`}
