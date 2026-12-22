@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { BOSSES } from '../bosses';
 import { DAILIES } from '../dailies';
 import { GEAR_ITEMS } from '../gear';
-import { JOURNEY_EDGES, JOURNEY_NODES } from '../journey';
+import { JOURNEY_CANVAS, JOURNEY_EDGES, JOURNEY_NODES } from '../journey';
 import { ACCOUNT_MILESTONES } from '../milestones';
 import { DIARIES, QUESTS } from '../quests';
 import { SKILL_GUIDES } from '../skills';
@@ -96,20 +96,27 @@ describe('OSRS progression dataset integrity', () => {
 
   it('has a valid, acyclic, non-overlapping 7-Era Journey Map referencing only Wiki-verified items', () => {
     const nodeIds = new Set<string>();
-    const coords = new Set<string>();
     for (const node of JOURNEY_NODES) {
       expect(nodeIds.has(node.id), `Duplicate journey node "${node.id}"`).toBe(false);
       nodeIds.add(node.id);
-
-      const coordKey = `${node.col},${node.row}`;
-      expect(coords.has(coordKey), `Overlapping journey node at (${coordKey}): ${node.id}`).toBe(false);
-      coords.add(coordKey);
 
       if (node.kind === 'quest') expect(QUEST_IDS.has(node.refId), `Missing quest ${node.refId}`).toBe(true);
       if (node.kind === 'diary') expect(DIARY_IDS.has(node.refId), `Missing diary ${node.refId}`).toBe(true);
       if (node.kind === 'milestone') expect(MILESTONE_IDS.has(node.refId), `Missing milestone ${node.refId}`).toBe(true);
       if (node.kind === 'gear') expect(GEAR_IDS.has(node.refId), `Missing gear ${node.refId}`).toBe(true);
       if (node.kind === 'boss') expect(BOSS_IDS.has(node.refId), `Missing boss ${node.refId}`).toBe(true);
+    }
+
+    // Ensure no two nodes overlap visually (including 16px breathing margin)
+    const pad = 16;
+    for (let i = 0; i < JOURNEY_NODES.length; i++) {
+      const a = JOURNEY_NODES[i];
+      for (let j = i + 1; j < JOURNEY_NODES.length; j++) {
+        const b = JOURNEY_NODES[j];
+        const overlapsX = a.x < b.x + JOURNEY_CANVAS.nodeW + pad && a.x + JOURNEY_CANVAS.nodeW + pad > b.x;
+        const overlapsY = a.y < b.y + JOURNEY_CANVAS.nodeH + pad && a.y + JOURNEY_CANVAS.nodeH + pad > b.y;
+        expect(overlapsX && overlapsY, `Nodes "${a.id}" and "${b.id}" overlap visually`).toBe(false);
+      }
     }
 
     const adj = new Map<string, string[]>();

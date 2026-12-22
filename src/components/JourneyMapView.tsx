@@ -14,6 +14,7 @@ import {
   ExternalLink,
   Maximize2,
   Pin,
+  Scan,
   ScrollText,
   Shield,
   Skull,
@@ -25,6 +26,7 @@ import { useProfile } from '../context/ProfileContext';
 import { BOSSES } from '../data/bosses';
 import { GEAR_ITEMS } from '../data/gear';
 import {
+  JOURNEY_CANVAS,
   JOURNEY_EDGES,
   JOURNEY_ERAS,
   JOURNEY_NODES,
@@ -45,16 +47,7 @@ const BOSS_BY_ID = new Map(BOSSES.map((b) => [b.id, b]));
 const MILESTONE_BY_ID = new Map(ACCOUNT_MILESTONES.map((m) => [m.id, m]));
 const NODE_BY_ID = new Map(JOURNEY_NODES.map((n) => [n.id, n]));
 
-const NODE_W = 166;
-const NODE_H = 62;
-const COL_STEP = 224;
-const ROW_STEP = 96;
-const PAD_X = 34;
-const PAD_Y = 54;
-const MAX_COL = 10;
-const MAX_ROW = 6;
-const CANVAS_W = PAD_X * 2 + MAX_COL * COL_STEP + NODE_W;
-const CANVAS_H = PAD_Y + MAX_ROW * ROW_STEP + NODE_H + 34;
+const { width: CANVAS_W, height: CANVAS_H, nodeW: NODE_W, nodeH: NODE_H } = JOURNEY_CANVAS;
 
 type NodeVisualState = 'completed' | 'in_progress' | 'ready' | 'almost_ready' | 'locked';
 
@@ -75,8 +68,7 @@ interface ResolvedNodeMeta {
 }
 
 function resolveNodeMeta(node: JourneyNodeDef, profile: AccountProfile): ResolvedNodeMeta {
-  const x = PAD_X + node.col * COL_STEP;
-  const y = PAD_Y + node.row * ROW_STEP;
+  const { x, y } = node;
   const isIron = profile.accountMode === 'ironman';
 
   if (node.kind === 'quest') {
@@ -212,7 +204,7 @@ function resolveNodeMeta(node: JourneyNodeDef, profile: AccountProfile): Resolve
   };
 }
 
-function getConnectedSets(selectedId: string | null): {
+function getConnectedSets(focusId: string | null): {
   ancestors: Set<string>;
   descendants: Set<string>;
   activeNodes: Set<string>;
@@ -220,11 +212,11 @@ function getConnectedSets(selectedId: string | null): {
   const ancestors = new Set<string>();
   const descendants = new Set<string>();
   const activeNodes = new Set<string>();
-  if (!selectedId) return { ancestors, descendants, activeNodes };
+  if (!focusId) return { ancestors, descendants, activeNodes };
 
-  activeNodes.add(selectedId);
+  activeNodes.add(focusId);
 
-  const upQueue = [selectedId];
+  const upQueue = [focusId];
   while (upQueue.length > 0) {
     const curr = upQueue.shift()!;
     for (const e of JOURNEY_EDGES) {
@@ -236,7 +228,7 @@ function getConnectedSets(selectedId: string | null): {
     }
   }
 
-  const downQueue = [selectedId];
+  const downQueue = [focusId];
   while (downQueue.length > 0) {
     const curr = downQueue.shift()!;
     for (const e of JOURNEY_EDGES) {
@@ -270,10 +262,11 @@ export function JourneyMapView() {
     setPinnedGoal,
   } = useProfile();
 
-  const [selectedId, setSelectedId] = useState<string | null>('recipe-for-disaster');
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [kindFilter, setKindFilter] = useState<'all' | JourneyNodeKind>('all');
-  const [zoom, setZoom] = useState(0.76);
-  const [pan, setPan] = useState({ x: 10, y: 8 });
+  const [zoom, setZoom] = useState(0.62);
+  const [pan, setPan] = useState({ x: 16, y: 10 });
   const [isDragging, setIsDragging] = useState(false);
   const dragStartRef = useRef<{ x: number; y: number; panX: number; panY: number } | null>(null);
   const viewportRef = useRef<HTMLDivElement | null>(null);
@@ -296,7 +289,7 @@ export function JourneyMapView() {
       const oldZoom = zoomRef.current;
       const oldPan = panRef.current;
       const factor = e.deltaY < 0 ? 1.1 : 0.9;
-      const nextZoom = Math.max(0.38, Math.min(1.6, Number((oldZoom * factor).toFixed(3))));
+      const nextZoom = Math.max(0.28, Math.min(1.5, Number((oldZoom * factor).toFixed(3))));
       if (nextZoom === oldZoom) return;
 
       const scaleRatio = nextZoom / oldZoom;
@@ -329,9 +322,12 @@ export function JourneyMapView() {
   ).length;
   const completionPct = Math.round((completedCount / resolvedList.length) * 100);
 
+  // Active focus for path highlighting: pinned selection takes precedence, else live hover preview
+  const focusId = selectedId ?? hoveredId;
+
   const { ancestors, descendants, activeNodes } = useMemo(
-    () => getConnectedSets(selectedId),
-    [selectedId],
+    () => getConnectedSets(focusId),
+    [focusId],
   );
 
   const selectedMeta = selectedId ? resolvedMap.get(selectedId) ?? null : null;
@@ -387,13 +383,31 @@ export function JourneyMapView() {
   const jumpToEra = (eraId: JourneyEraId) => {
     const info = JOURNEY_ERAS.find((s) => s.id === eraId);
     if (!info) return;
-    const targetX = PAD_X + info.cols[0] * COL_STEP;
-    setPan({ x: Math.min(14, -targetX * zoom + 28), y: 8 });
+    const targetZoom = Math.max(zoom, 0.58);
+    setZoom(targetZoom);
+    setPan({ x: Math.min(18, -info.xStart * targetZoom + 24), y: 10 });
+  };
+
+  const fitAll = () => {
+    const el = viewportRef.current;
+    if (!el) {
+      setZoom(0.32);
+      setPan({ x: 10, y: 10 });
+      return;
+    }
+    const rect = el.getBoundingClientRect();
+    const fitX = (rect.width - 24) / CANVAS_W;
+    const fitY = (rect.height - 24) / CANVAS_H;
+    const nextZoom = Math.max(0.28, Math.min(0.8, Number(Math.min(fitX, fitY).toFixed(3))));
+    const offsetX = (rect.width - CANVAS_W * nextZoom) / 2;
+    const offsetY = (rect.height - CANVAS_H * nextZoom) / 2;
+    setZoom(nextZoom);
+    setPan({ x: Math.max(8, offsetX), y: Math.max(8, offsetY) });
   };
 
   const resetView = () => {
-    setZoom(0.76);
-    setPan({ x: 10, y: 8 });
+    setZoom(0.62);
+    setPan({ x: 16, y: 10 });
   };
 
   return (
@@ -414,7 +428,7 @@ export function JourneyMapView() {
               </span>
             </div>
             <p className="text-xs text-surface-400">
-              Spawn → Grandmaster roadmap across all 24 skills. Click any node to trace its path • Double-click to toggle • Drag to pan • Scroll to zoom.
+              Hover any node to preview its connections • Click to lock & inspect • Double-click to toggle • Drag to pan • Scroll to zoom.
             </p>
           </div>
 
@@ -450,7 +464,7 @@ export function JourneyMapView() {
             <div className="flex items-center gap-1 rounded-md border border-surface-700 bg-surface-950 p-0.5 text-xs">
               <button
                 type="button"
-                onClick={() => setZoom((z) => Math.max(0.38, Number((z - 0.1).toFixed(2))))}
+                onClick={() => setZoom((z) => Math.max(0.28, Number((z - 0.1).toFixed(2))))}
                 className="rounded p-1 text-surface-300 hover:bg-surface-800"
                 title="Zoom out"
               >
@@ -461,11 +475,20 @@ export function JourneyMapView() {
               </span>
               <button
                 type="button"
-                onClick={() => setZoom((z) => Math.min(1.6, Number((z + 0.1).toFixed(2))))}
+                onClick={() => setZoom((z) => Math.min(1.5, Number((z + 0.1).toFixed(2))))}
                 className="rounded p-1 text-surface-300 hover:bg-surface-800"
                 title="Zoom in"
               >
                 <ZoomIn className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={fitAll}
+                className="flex items-center gap-1 rounded px-1.5 py-1 text-[11px] text-surface-300 hover:bg-surface-800 hover:text-primary-200"
+                title="Fit entire 7-Era map"
+              >
+                <Scan className="h-3.5 w-3.5" />
+                Fit
               </button>
               <button
                 type="button"
@@ -534,7 +557,7 @@ export function JourneyMapView() {
         </div>
       </section>
 
-      {/* Main Split: Interactive Diagram Canvas + Node Inspector */}
+      {/* Main Split: Spacious Interactive Diagram Canvas + Node Inspector */}
       <div className="grid gap-4 xl:grid-cols-12">
         {/* Interactive Pan/Zoom Canvas */}
         <div
@@ -542,13 +565,16 @@ export function JourneyMapView() {
           onMouseDown={handleMouseDown}
           onMouseMove={handleMouseMove}
           onMouseUp={handleMouseUp}
-          onMouseLeave={handleMouseUp}
-          className={`osrs-panel relative h-[620px] overflow-hidden rounded-xl select-none xl:col-span-8 ${
+          onMouseLeave={() => {
+            handleMouseUp();
+            setHoveredId(null);
+          }}
+          className={`osrs-panel relative h-[680px] overflow-hidden rounded-xl select-none xl:col-span-9 ${
             isDragging ? 'cursor-grabbing' : 'cursor-grab'
           }`}
           style={{
             backgroundImage: 'radial-gradient(rgba(212, 155, 36, 0.08) 1px, transparent 1px)',
-            backgroundSize: '24px 24px',
+            backgroundSize: '28px 28px',
           }}
         >
           <div
@@ -560,26 +586,27 @@ export function JourneyMapView() {
             }}
             className="relative"
           >
-            {/* 7 Era Background Columns */}
-            {JOURNEY_ERAS.map((era, idx) => {
-              const left = PAD_X + era.cols[0] * COL_STEP - 14;
-              const width = (era.cols[1] - era.cols[0]) * COL_STEP + NODE_W + 28;
-              return (
-                <div
-                  key={era.id}
-                  style={{ left, top: 10, width, height: CANVAS_H - 20 }}
-                  className={`pointer-events-none absolute rounded-xl border ${
-                    idx % 2 === 0
-                      ? 'border-surface-800/80 bg-surface-950/35'
-                      : 'border-surface-800/50 bg-surface-900/20'
-                  }`}
-                >
-                  <div className="px-3 py-2 font-display text-xs font-bold tracking-wider text-primary-400/90 uppercase">
-                    {era.label}
-                  </div>
+            {/* 7 Era Background Zones */}
+            {JOURNEY_ERAS.map((era, idx) => (
+              <div
+                key={era.id}
+                style={{
+                  left: era.xStart,
+                  top: 14,
+                  width: era.xEnd - era.xStart,
+                  height: CANVAS_H - 28,
+                }}
+                className={`pointer-events-none absolute rounded-2xl border ${
+                  idx % 2 === 0
+                    ? 'border-surface-800/70 bg-surface-950/30'
+                    : 'border-surface-800/40 bg-surface-900/15'
+                }`}
+              >
+                <div className="px-4 py-2.5 font-display text-xs font-bold tracking-wider text-primary-400/90 uppercase">
+                  {era.label}
                 </div>
-              );
-            })}
+              </div>
+            ))}
 
             {/* SVG Dependency Connectors */}
             <svg
@@ -619,7 +646,7 @@ export function JourneyMapView() {
                   markerHeight="5"
                   orient="auto-start-reverse"
                 >
-                  <path d="M 0 1 L 10 5 L 0 9 z" fill="#60503e" />
+                  <path d="M 0 1 L 10 5 L 0 9 z" fill="#6e5c48" />
                 </marker>
               </defs>
 
@@ -632,43 +659,49 @@ export function JourneyMapView() {
                 const y1 = from.y + NODE_H / 2;
                 const x2 = to.x;
                 const y2 = to.y + NODE_H / 2;
-                const dx = Math.max(40, Math.abs(x2 - x1) * 0.45);
-                const path = `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
+                const horizSpan = Math.abs(x2 - x1);
+                const vertSpan = Math.abs(y2 - y1);
+                const cp = Math.max(55, horizSpan * 0.44);
+                // Add gentle vertical arch for long cross-track jumps so lines flow cleanly
+                const midLift = horizSpan > 420 && vertSpan < 40 ? -36 : 0;
+                const path = `M ${x1} ${y1} C ${x1 + cp} ${y1 + midLift}, ${x2 - cp} ${y2 + midLift}, ${x2} ${y2}`;
 
                 const isHighlighted =
-                  selectedId !== null &&
+                  focusId !== null &&
                   activeNodes.has(edge.from) &&
                   activeNodes.has(edge.to) &&
                   ((ancestors.has(edge.from) &&
-                    (ancestors.has(edge.to) || edge.to === selectedId)) ||
+                    (ancestors.has(edge.to) || edge.to === focusId)) ||
                     (descendants.has(edge.to) &&
-                      (descendants.has(edge.from) || edge.from === selectedId)));
+                      (descendants.has(edge.from) || edge.from === focusId)));
 
                 const bothDone = from.state === 'completed' && to.state === 'completed';
                 const nextStepEdge =
                   from.state === 'completed' &&
                   (to.state === 'ready' || to.state === 'in_progress');
 
-                let stroke = '#534536';
+                // Calmer default edges so the diagram feels spacious and uncluttered
+                let stroke = '#5a4b3b';
                 let marker = 'url(#arrow-muted)';
-                let strokeWidth = 1.65;
-                let opacity = selectedId ? 0.14 : 0.55;
+                let strokeWidth = 1.4;
+                let opacity = focusId ? 0.08 : 0.28;
 
                 if (bothDone) {
                   stroke = '#22b058';
                   marker = 'url(#arrow-green)';
-                  opacity = selectedId ? (isHighlighted ? 0.95 : 0.18) : 0.72;
+                  strokeWidth = 1.8;
+                  opacity = focusId ? (isHighlighted ? 0.95 : 0.1) : 0.5;
                 } else if (nextStepEdge) {
                   stroke = '#e5b134';
                   marker = 'url(#arrow-gold)';
-                  strokeWidth = 2.2;
-                  opacity = selectedId ? (isHighlighted ? 1 : 0.22) : 0.88;
+                  strokeWidth = 2.1;
+                  opacity = focusId ? (isHighlighted ? 1 : 0.14) : 0.72;
                 }
 
                 if (isHighlighted) {
                   stroke = bothDone ? '#45ca76' : '#f0c654';
                   marker = bothDone ? 'url(#arrow-green)' : 'url(#arrow-gold)';
-                  strokeWidth = 2.75;
+                  strokeWidth = 2.8;
                   opacity = 1;
                 }
 
@@ -680,7 +713,7 @@ export function JourneyMapView() {
                     stroke={stroke}
                     strokeWidth={strokeWidth}
                     strokeOpacity={opacity}
-                    strokeDasharray={isHighlighted && !bothDone ? '6 4' : undefined}
+                    strokeDasharray={isHighlighted && !bothDone ? '7 4' : undefined}
                     markerEnd={marker}
                   />
                 );
@@ -692,25 +725,27 @@ export function JourneyMapView() {
               const isSelected = selectedId === meta.node.id;
               const isPinned = profile.pinnedGoalId === meta.node.refId;
               const matchesFilter = kindFilter === 'all' || meta.node.kind === kindFilter;
-              const inPath = !selectedId || activeNodes.has(meta.node.id);
+              const inPath = !focusId || activeNodes.has(meta.node.id);
               const dimmed = !matchesFilter || !inPath;
 
               const stateClasses =
                 meta.state === 'completed'
-                  ? 'border-success-500/80 bg-success-950/75 text-success-100'
+                  ? 'border-success-500/80 bg-success-950/80 text-success-100'
                   : meta.state === 'in_progress'
-                    ? 'border-warning-400 bg-warning-950/75 text-warning-100 shadow-[0_0_16px_rgba(245,158,11,0.28)]'
+                    ? 'border-warning-400 bg-warning-950/80 text-warning-100 shadow-[0_0_18px_rgba(245,158,11,0.3)]'
                     : meta.state === 'ready'
-                      ? 'border-primary-400 bg-surface-900 text-primary-100 shadow-[0_0_18px_rgba(229,177,52,0.28)]'
+                      ? 'border-primary-400 bg-surface-900 text-primary-100 shadow-[0_0_20px_rgba(229,177,52,0.3)]'
                       : meta.state === 'almost_ready'
-                        ? 'border-warning-700/70 bg-surface-900/95 text-surface-100'
+                        ? 'border-warning-700/75 bg-surface-900/95 text-surface-100'
                         : 'border-surface-700/80 bg-surface-950/90 text-surface-300';
 
               return (
                 <button
                   key={meta.node.id}
                   type="button"
-                  onClick={() => setSelectedId(meta.node.id)}
+                  onMouseEnter={() => setHoveredId(meta.node.id)}
+                  onMouseLeave={() => setHoveredId((prev) => (prev === meta.node.id ? null : prev))}
+                  onClick={() => setSelectedId((prev) => (prev === meta.node.id ? null : meta.node.id))}
                   onDoubleClick={() => handleToggleNodeCompletion(meta)}
                   style={{
                     left: meta.x,
@@ -718,7 +753,7 @@ export function JourneyMapView() {
                     width: NODE_W,
                     height: NODE_H,
                   }}
-                  className={`absolute flex flex-col justify-between rounded-lg border px-2.5 py-2 text-left transition duration-150 hover:z-20 hover:scale-[1.03] ${stateClasses} ${
+                  className={`absolute flex flex-col justify-between rounded-xl border px-3 py-2 text-left transition duration-150 hover:z-20 hover:scale-[1.04] ${stateClasses} ${
                     isSelected
                       ? 'z-20 ring-2 ring-primary-300 ring-offset-2 ring-offset-surface-950'
                       : 'z-10'
@@ -753,7 +788,7 @@ export function JourneyMapView() {
         </div>
 
         {/* Right Node Inspector Panel */}
-        <aside className="osrs-panel-gold flex flex-col justify-between rounded-xl p-4 xl:col-span-4">
+        <aside className="osrs-panel-gold flex flex-col justify-between rounded-xl p-4 xl:col-span-3">
           {selectedMeta ? (
             <div className="space-y-4">
               <div>
@@ -783,7 +818,7 @@ export function JourneyMapView() {
                   )}
                 </div>
 
-                <h3 className="mt-2 font-display text-lg font-bold text-primary-200">
+                <h3 className="mt-2 font-display text-base font-bold text-primary-200">
                   {selectedMeta.title}
                 </h3>
                 <p className="mt-1 text-xs leading-relaxed text-surface-200">
@@ -810,7 +845,7 @@ export function JourneyMapView() {
                     <div className="flex flex-wrap gap-1 text-[11px]">
                       {selectedMeta.missingSkills.slice(0, 8).map((ms) => (
                         <span key={ms.skill} className="badge preset-tonal-warning">
-                          {ms.required} {ms.skill} (have {ms.current})
+                          {ms.required} {ms.skill} ({ms.current})
                         </span>
                       ))}
                       {selectedMeta.missingSkills.length > 8 && (
@@ -833,7 +868,7 @@ export function JourneyMapView() {
                 )}
 
               {/* Upstream Prerequisites & Downstream Unlocks */}
-              <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-1">
+              <div className="space-y-3">
                 {directParents.length > 0 && (
                   <div>
                     <div className="mb-1 text-[11px] font-semibold text-surface-400 uppercase">
@@ -899,9 +934,9 @@ export function JourneyMapView() {
                   <CheckCircle2 className="h-3.5 w-3.5" />
                   {selectedMeta.state === 'completed'
                     ? selectedMeta.node.kind === 'quest'
-                      ? 'Cycle Status'
-                      : 'Mark Incomplete'
-                    : 'Mark Complete'}
+                      ? 'Cycle'
+                      : 'Undo'
+                    : 'Complete'}
                 </button>
 
                 {selectedMeta.canPin && (
@@ -921,7 +956,7 @@ export function JourneyMapView() {
                     }`}
                   >
                     <Pin className="h-3.5 w-3.5" />
-                    {profile.pinnedGoalId === selectedMeta.node.refId ? 'Pinned' : 'Pin Goal'}
+                    {profile.pinnedGoalId === selectedMeta.node.refId ? 'Pinned' : 'Pin'}
                   </button>
                 )}
 
@@ -936,13 +971,13 @@ export function JourneyMapView() {
               </div>
             </div>
           ) : (
-            <div className="flex h-full flex-col items-center justify-center py-12 text-center text-xs text-surface-400">
+            <div className="flex h-full flex-col items-center justify-center py-10 text-center text-xs text-surface-400">
               <Sparkles className="mb-2 h-7 w-7 text-primary-400" />
               <p className="font-display text-sm font-bold text-surface-200">
-                Select any milestone on the map
+                Explore Your Gielinor Journey
               </p>
-              <p className="mt-1 max-w-xs">
-                Click a quest, milestone, diary, gear item, or boss to highlight its full prerequisite and unlock chain.
+              <p className="mt-1.5 max-w-xs leading-relaxed">
+                Hover over any node to preview its full prerequisite & unlock chain, or click a node to inspect advice, missing stats, and Wiki guides.
               </p>
             </div>
           )}
@@ -962,11 +997,13 @@ export function JourneyMapView() {
                     type="button"
                     onClick={() => {
                       setSelectedId(m.node.id);
-                      const targetCol = NODE_BY_ID.get(m.node.id)?.col ?? 0;
-                      setPan({
-                        x: Math.min(14, -(PAD_X + targetCol * COL_STEP) * zoom + 120),
-                        y: 8,
-                      });
+                      const target = NODE_BY_ID.get(m.node.id);
+                      if (target) {
+                        setPan({
+                          x: Math.min(18, -target.x * zoom + 160),
+                          y: Math.min(18, -target.y * zoom + 220),
+                        });
+                      }
                     }}
                     className="badge preset-tonal-primary cursor-pointer text-[11px] hover:preset-filled-primary-500"
                   >
