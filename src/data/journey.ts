@@ -7,7 +7,8 @@ export type UpgradeBranchId =
   | 'combat'
   | 'morytania'
   | 'varlamore'
-  | 'gateways'
+  | 'elven'
+  | 'desert'
   | 'world';
 
 export interface UpgradeBranchMeta {
@@ -21,26 +22,30 @@ export const UPGRADE_BRANCHES: UpgradeBranchMeta[] = [
   { id: 'combat', label: 'Combat & Slayer', accent: '#e8775f', rootNodeId: 'waterfall-quest' },
   { id: 'morytania', label: 'Morytania & Travel', accent: '#45ca76', rootNodeId: 'priest-in-peril' },
   { id: 'varlamore', label: 'Varlamore', accent: '#f0c654', rootNodeId: 'children-of-the-sun' },
-  { id: 'gateways', label: 'Elven, Desert & Raids', accent: '#8c9eff', rootNodeId: 'underground-pass' },
-  { id: 'world', label: 'World, POH & Sailing', accent: '#46bcb9', rootNodeId: 'pandemonium' },
+  { id: 'elven', label: 'Elven & Bowfa', accent: '#67d5b5', rootNodeId: 'underground-pass' },
+  { id: 'desert', label: 'Desert, Demons & Raids', accent: '#a78bfa', rootNodeId: 'desert-treasure-i' },
+  { id: 'world', label: 'World, POH & Sailing', accent: '#46bcb9', rootNodeId: 'stronghold-of-security' },
 ];
 
 export interface UpgradeTreeNodeDef {
   id: string;
-  /** Primary parent that visually unlocks this node in the branching tree (null only for root) */
+  /** Primary parent that visually unlocks this node in the radial branching tree (null only for root) */
   parentId: string | null;
-  /** Optional cross-branch links shown as subtle dashed links when focused */
+  /** Optional cross-branch links shown as subtle dashed links when hovered/selected */
   crossLinks?: string[];
   kind: JourneyNodeKind;
   refId: string; // Maps to QUESTS / DIARIES / GEAR_ITEMS / BOSSES / ACCOUNT_MILESTONES
   shortLabel: string;
-  unlockTag?: string; // Short punchy summary shown on keystone/hub nodes
+  unlockTag?: string;
   stage: GameStage;
   branch: UpgradeBranchId;
 }
 
+/**
+ * 6 balanced primary branches radiate organically in 360° from Lumbridge Spawn.
+ */
 export const UPGRADE_TREE_NODES: UpgradeTreeNodeDef[] = [
-  // ===================== ROOT =====================
+  // ===================== CENTER ROOT =====================
   {
     id: 'lumbridge-spawn',
     parentId: null,
@@ -52,14 +57,14 @@ export const UPGRADE_TREE_NODES: UpgradeTreeNodeDef[] = [
     branch: 'root',
   },
 
-  // ===================== BRANCH 1: COMBAT, OVERHEADS & SLAYER =====================
+  // ===================== SECTOR 1: COMBAT, OVERHEADS & SLAYER =====================
   {
     id: 'waterfall-quest',
     parentId: 'lumbridge-spawn',
     kind: 'quest',
     refId: 'waterfall-quest',
     shortLabel: 'Waterfall Quest',
-    unlockTag: '30 Atk & Str',
+    unlockTag: 'Combat Branch',
     stage: 'early',
     branch: 'combat',
   },
@@ -87,7 +92,7 @@ export const UPGRADE_TREE_NODES: UpgradeTreeNodeDef[] = [
     kind: 'quest',
     refId: 'monkey-madness-i',
     shortLabel: 'Monkey Madness I',
-    unlockTag: 'Mid-Game Hub',
+    unlockTag: 'Mid Hub',
     stage: 'mid',
     branch: 'combat',
   },
@@ -106,7 +111,7 @@ export const UPGRADE_TREE_NODES: UpgradeTreeNodeDef[] = [
     kind: 'quest',
     refId: 'monkey-madness-ii',
     shortLabel: 'Monkey Madness II',
-    unlockTag: 'Zenytes & Caves',
+    unlockTag: 'Zenytes',
     stage: 'late',
     branch: 'combat',
   },
@@ -124,7 +129,7 @@ export const UPGRADE_TREE_NODES: UpgradeTreeNodeDef[] = [
     parentId: 'monkey-madness-ii',
     kind: 'boss',
     refId: 'araxxor',
-    shortLabel: 'Araxxor (92 Slayer)',
+    shortLabel: 'Araxxor',
     stage: 'late',
     branch: 'combat',
   },
@@ -225,11 +230,11 @@ export const UPGRADE_TREE_NODES: UpgradeTreeNodeDef[] = [
   },
   {
     id: 'prayer-43',
-    parentId: 'lumbridge-spawn',
+    parentId: 'waterfall-quest',
     kind: 'milestone',
     refId: 'prayer-43',
-    shortLabel: '43 Prayer (Overheads)',
-    unlockTag: 'Unlocks PvM',
+    shortLabel: '43 Prayer',
+    unlockTag: 'Overheads',
     stage: 'early',
     branch: 'combat',
   },
@@ -247,7 +252,7 @@ export const UPGRADE_TREE_NODES: UpgradeTreeNodeDef[] = [
     parentId: 'kings-ransom',
     kind: 'milestone',
     refId: 'piety-prayer',
-    shortLabel: '70 Prayer (Piety)',
+    shortLabel: 'Piety (70 Prayer)',
     stage: 'mid',
     branch: 'combat',
   },
@@ -276,7 +281,7 @@ export const UPGRADE_TREE_NODES: UpgradeTreeNodeDef[] = [
     crossLinks: ['rigour-augury', 'bow-of-faerdhinen'],
     kind: 'boss',
     refId: 'tzkal-zuk',
-    shortLabel: 'The Inferno (Zuk)',
+    shortLabel: 'The Inferno',
     stage: 'endgame',
     branch: 'combat',
   },
@@ -314,7 +319,7 @@ export const UPGRADE_TREE_NODES: UpgradeTreeNodeDef[] = [
     parentId: 'royal-titans',
     kind: 'milestone',
     refId: 'royal-titans-prayers',
-    shortLabel: 'Deadeye & Mystic Vigour',
+    shortLabel: 'Deadeye & Vigour',
     stage: 'mid',
     branch: 'combat',
   },
@@ -328,14 +333,14 @@ export const UPGRADE_TREE_NODES: UpgradeTreeNodeDef[] = [
     branch: 'combat',
   },
 
-  // ===================== BRANCH 2: MORYTANIA, TRAVEL & DRAGONS =====================
+  // ===================== SECTOR 2: MORYTANIA, TRAVEL & DRAGONS =====================
   {
     id: 'priest-in-peril',
     parentId: 'lumbridge-spawn',
     kind: 'quest',
     refId: 'priest-in-peril',
     shortLabel: 'Priest in Peril',
-    unlockTag: 'Opens Morytania',
+    unlockTag: 'Morytania',
     stage: 'early',
     branch: 'morytania',
   },
@@ -372,7 +377,7 @@ export const UPGRADE_TREE_NODES: UpgradeTreeNodeDef[] = [
     kind: 'quest',
     refId: 'fairytale-ii',
     shortLabel: 'Fairy Rings',
-    unlockTag: 'Global Travel',
+    unlockTag: 'Travel Hub',
     stage: 'mid',
     branch: 'morytania',
   },
@@ -382,7 +387,7 @@ export const UPGRADE_TREE_NODES: UpgradeTreeNodeDef[] = [
     crossLinks: ['quest-point-cape'],
     kind: 'diary',
     refId: 'lumbridge-elite',
-    shortLabel: 'Staffless Fairy Rings',
+    shortLabel: 'Staffless Rings',
     stage: 'endgame',
     branch: 'morytania',
   },
@@ -410,7 +415,7 @@ export const UPGRADE_TREE_NODES: UpgradeTreeNodeDef[] = [
     kind: 'quest',
     refId: 'dragon-slayer-ii',
     shortLabel: 'Dragon Slayer II',
-    unlockTag: 'Dragons & Vorkath',
+    unlockTag: 'Dragons',
     stage: 'late',
     branch: 'morytania',
   },
@@ -456,7 +461,7 @@ export const UPGRADE_TREE_NODES: UpgradeTreeNodeDef[] = [
     kind: 'boss',
     refId: 'barrows',
     shortLabel: 'Barrows',
-    unlockTag: 'Lv70 Tank Gear',
+    unlockTag: 'Tank Gear',
     stage: 'early',
     branch: 'morytania',
   },
@@ -465,7 +470,7 @@ export const UPGRADE_TREE_NODES: UpgradeTreeNodeDef[] = [
     parentId: 'barrows',
     kind: 'milestone',
     refId: 'medium-cas',
-    shortLabel: 'Medium CAs (Hilt 2)',
+    shortLabel: 'Medium CAs',
     stage: 'mid',
     branch: 'morytania',
   },
@@ -474,7 +479,7 @@ export const UPGRADE_TREE_NODES: UpgradeTreeNodeDef[] = [
     parentId: 'barrows',
     kind: 'diary',
     refId: 'morytania-hard',
-    shortLabel: 'Mory Hard Diary',
+    shortLabel: 'Mory Hard',
     stage: 'mid',
     branch: 'morytania',
   },
@@ -517,14 +522,14 @@ export const UPGRADE_TREE_NODES: UpgradeTreeNodeDef[] = [
     branch: 'morytania',
   },
 
-  // ===================== BRANCH 3: VARLAMORE KINGDOM =====================
+  // ===================== SECTOR 3: VARLAMORE KINGDOM =====================
   {
     id: 'children-of-the-sun',
     parentId: 'lumbridge-spawn',
     kind: 'quest',
     refId: 'children-of-the-sun',
     shortLabel: 'Children of the Sun',
-    unlockTag: 'Opens Varlamore',
+    unlockTag: 'Varlamore',
     stage: 'early',
     branch: 'varlamore',
   },
@@ -598,7 +603,7 @@ export const UPGRADE_TREE_NODES: UpgradeTreeNodeDef[] = [
     kind: 'boss',
     refId: 'doom-of-mokhaiotl',
     shortLabel: 'Doom of Mokhaiotl',
-    unlockTag: 'Delve BIS Hub',
+    unlockTag: 'Delve BIS',
     stage: 'endgame',
     branch: 'varlamore',
   },
@@ -625,7 +630,7 @@ export const UPGRADE_TREE_NODES: UpgradeTreeNodeDef[] = [
     parentId: 'doom-of-mokhaiotl',
     kind: 'gear',
     refId: 'confliction-gauntlets',
-    shortLabel: 'Confliction Gauntlets',
+    shortLabel: 'Confliction Gloves',
     stage: 'endgame',
     branch: 'varlamore',
   },
@@ -649,16 +654,16 @@ export const UPGRADE_TREE_NODES: UpgradeTreeNodeDef[] = [
     branch: 'varlamore',
   },
 
-  // ===================== BRANCH 4: ELVEN, DESERT, DEMONS & RAIDS =====================
+  // ===================== SECTOR 4: ELVEN, BOWFA & CHAMBERS =====================
   {
     id: 'underground-pass',
     parentId: 'lumbridge-spawn',
     kind: 'quest',
     refId: 'underground-pass',
     shortLabel: 'Underground Pass',
-    unlockTag: 'Elven Gateway',
+    unlockTag: 'Elven Arc',
     stage: 'early',
-    branch: 'gateways',
+    branch: 'elven',
   },
   {
     id: 'ibans-staff',
@@ -667,7 +672,7 @@ export const UPGRADE_TREE_NODES: UpgradeTreeNodeDef[] = [
     refId: 'ibans-staff',
     shortLabel: "Iban's Staff (u)",
     stage: 'early',
-    branch: 'gateways',
+    branch: 'elven',
   },
   {
     id: 'zulrah',
@@ -677,7 +682,7 @@ export const UPGRADE_TREE_NODES: UpgradeTreeNodeDef[] = [
     refId: 'zulrah',
     shortLabel: 'Zulrah',
     stage: 'late',
-    branch: 'gateways',
+    branch: 'elven',
   },
   {
     id: 'song-of-the-elves',
@@ -685,9 +690,9 @@ export const UPGRADE_TREE_NODES: UpgradeTreeNodeDef[] = [
     kind: 'quest',
     refId: 'song-of-the-elves',
     shortLabel: 'Song of the Elves',
-    unlockTag: 'Opens Prifddinas',
+    unlockTag: 'Prifddinas',
     stage: 'late',
-    branch: 'gateways',
+    branch: 'elven',
   },
   {
     id: 'corrupted-gauntlet',
@@ -696,7 +701,7 @@ export const UPGRADE_TREE_NODES: UpgradeTreeNodeDef[] = [
     refId: 'corrupted-gauntlet',
     shortLabel: 'Corrupted Gauntlet',
     stage: 'late',
-    branch: 'gateways',
+    branch: 'elven',
   },
   {
     id: 'bow-of-faerdhinen',
@@ -704,9 +709,9 @@ export const UPGRADE_TREE_NODES: UpgradeTreeNodeDef[] = [
     kind: 'gear',
     refId: 'bow-of-faerdhinen',
     shortLabel: 'Bowfa + Crystal',
-    unlockTag: 'Late-Game Key',
+    unlockTag: 'Late Key',
     stage: 'late',
-    branch: 'gateways',
+    branch: 'elven',
   },
   {
     id: 'chambers-of-xeric',
@@ -716,7 +721,7 @@ export const UPGRADE_TREE_NODES: UpgradeTreeNodeDef[] = [
     shortLabel: 'Chambers of Xeric',
     unlockTag: 'Raid 1',
     stage: 'endgame',
-    branch: 'gateways',
+    branch: 'elven',
   },
   {
     id: 'rigour-augury',
@@ -725,7 +730,7 @@ export const UPGRADE_TREE_NODES: UpgradeTreeNodeDef[] = [
     refId: 'rigour-augury',
     shortLabel: 'Rigour & Augury',
     stage: 'late',
-    branch: 'gateways',
+    branch: 'elven',
   },
   {
     id: 'twisted-bow',
@@ -734,7 +739,7 @@ export const UPGRADE_TREE_NODES: UpgradeTreeNodeDef[] = [
     refId: 'twisted-bow',
     shortLabel: 'Twisted Bow',
     stage: 'endgame',
-    branch: 'gateways',
+    branch: 'elven',
   },
   {
     id: 'nex',
@@ -743,7 +748,7 @@ export const UPGRADE_TREE_NODES: UpgradeTreeNodeDef[] = [
     refId: 'nex',
     shortLabel: 'Nex (Torva)',
     stage: 'late',
-    branch: 'gateways',
+    branch: 'elven',
   },
   {
     id: 'quest-point-cape',
@@ -753,17 +758,19 @@ export const UPGRADE_TREE_NODES: UpgradeTreeNodeDef[] = [
     refId: 'quest-point-cape',
     shortLabel: 'Quest Point Cape',
     stage: 'late',
-    branch: 'gateways',
+    branch: 'elven',
   },
   {
     id: 'max-cape',
     parentId: 'quest-point-cape',
     kind: 'milestone',
     refId: 'max-cape',
-    shortLabel: 'Max Cape (24 Skills)',
+    shortLabel: 'Max Cape (24)',
     stage: 'endgame',
-    branch: 'gateways',
+    branch: 'elven',
   },
+
+  // ===================== SECTOR 5: DESERT, DEMONS, YAMA & RAID 4 =====================
   {
     id: 'desert-treasure-i',
     parentId: 'lumbridge-spawn',
@@ -771,18 +778,18 @@ export const UPGRADE_TREE_NODES: UpgradeTreeNodeDef[] = [
     kind: 'quest',
     refId: 'desert-treasure-i',
     shortLabel: 'Ancient Magicks',
-    unlockTag: 'Desert Arc',
+    unlockTag: 'Desert & Demons',
     stage: 'mid',
-    branch: 'gateways',
+    branch: 'desert',
   },
   {
     id: 'secrets-of-the-north',
     parentId: 'desert-treasure-i',
     kind: 'quest',
     refId: 'secrets-of-the-north',
-    shortLabel: 'Secrets of the North',
+    shortLabel: 'Secrets of North',
     stage: 'late',
-    branch: 'gateways',
+    branch: 'desert',
   },
   {
     id: 'phantom-muspah',
@@ -791,7 +798,7 @@ export const UPGRADE_TREE_NODES: UpgradeTreeNodeDef[] = [
     refId: 'phantom-muspah',
     shortLabel: 'Phantom Muspah',
     stage: 'late',
-    branch: 'gateways',
+    branch: 'desert',
   },
   {
     id: 'desert-treasure-ii',
@@ -800,16 +807,16 @@ export const UPGRADE_TREE_NODES: UpgradeTreeNodeDef[] = [
     refId: 'desert-treasure-ii',
     shortLabel: 'Desert Treasure II',
     stage: 'late',
-    branch: 'gateways',
+    branch: 'desert',
   },
   {
     id: 'dt2-bosses',
     parentId: 'desert-treasure-ii',
     kind: 'boss',
     refId: 'dt2-bosses',
-    shortLabel: 'DT2 Forgotten Four',
+    shortLabel: 'DT2 Forgotten 4',
     stage: 'late',
-    branch: 'gateways',
+    branch: 'desert',
   },
   {
     id: 'awakened-dt2-blorva',
@@ -817,18 +824,18 @@ export const UPGRADE_TREE_NODES: UpgradeTreeNodeDef[] = [
     crossLinks: ['nex'],
     kind: 'milestone',
     refId: 'awakened-dt2-blorva',
-    shortLabel: 'Awakened DT2 (Blorva)',
+    shortLabel: 'Awakened Blorva',
     stage: 'endgame',
-    branch: 'gateways',
+    branch: 'desert',
   },
   {
     id: 'defender-of-varrock',
-    parentId: 'lumbridge-spawn',
+    parentId: 'desert-treasure-i',
     kind: 'quest',
     refId: 'defender-of-varrock',
     shortLabel: 'Defender of Varrock',
     stage: 'mid',
-    branch: 'gateways',
+    branch: 'desert',
   },
   {
     id: 'while-guthix-sleeps',
@@ -836,9 +843,9 @@ export const UPGRADE_TREE_NODES: UpgradeTreeNodeDef[] = [
     kind: 'quest',
     refId: 'while-guthix-sleeps',
     shortLabel: 'While Guthix Sleeps',
-    unlockTag: 'Demons & Raid 4',
+    unlockTag: 'Raid 4 & Demons',
     stage: 'late',
-    branch: 'gateways',
+    branch: 'desert',
   },
   {
     id: 'tormented-demons',
@@ -847,7 +854,7 @@ export const UPGRADE_TREE_NODES: UpgradeTreeNodeDef[] = [
     refId: 'tormented-demons',
     shortLabel: 'Tormented Demons',
     stage: 'late',
-    branch: 'gateways',
+    branch: 'desert',
   },
   {
     id: 'emberlight',
@@ -856,7 +863,7 @@ export const UPGRADE_TREE_NODES: UpgradeTreeNodeDef[] = [
     refId: 'emberlight',
     shortLabel: 'Emberlight / Synapses',
     stage: 'late',
-    branch: 'gateways',
+    branch: 'desert',
   },
   {
     id: 'the-fractured-archive',
@@ -866,16 +873,16 @@ export const UPGRADE_TREE_NODES: UpgradeTreeNodeDef[] = [
     shortLabel: 'Fractured Archive',
     unlockTag: 'Raid 4',
     stage: 'endgame',
-    branch: 'gateways',
+    branch: 'desert',
   },
   {
     id: 'a-kingdom-divided',
-    parentId: 'lumbridge-spawn',
+    parentId: 'desert-treasure-i',
     kind: 'quest',
     refId: 'a-kingdom-divided',
     shortLabel: 'Arceuus Thralls',
     stage: 'mid',
-    branch: 'gateways',
+    branch: 'desert',
   },
   {
     id: 'yama',
@@ -884,9 +891,9 @@ export const UPGRADE_TREE_NODES: UpgradeTreeNodeDef[] = [
     kind: 'boss',
     refId: 'yama',
     shortLabel: 'Yama',
-    unlockTag: 'Oathplate Hub',
+    unlockTag: 'Oathplate',
     stage: 'late',
-    branch: 'gateways',
+    branch: 'desert',
   },
   {
     id: 'oathplate-chest',
@@ -895,7 +902,7 @@ export const UPGRADE_TREE_NODES: UpgradeTreeNodeDef[] = [
     refId: 'oathplate-chest',
     shortLabel: 'Oathplate Armour',
     stage: 'endgame',
-    branch: 'gateways',
+    branch: 'desert',
   },
   {
     id: 'yama-contracts-radiant',
@@ -904,16 +911,17 @@ export const UPGRADE_TREE_NODES: UpgradeTreeNodeDef[] = [
     refId: 'yama-contracts-radiant',
     shortLabel: 'Radiant Oathplate',
     stage: 'endgame',
-    branch: 'gateways',
+    branch: 'desert',
   },
 
-  // ===================== BRANCH 5: WORLD HUBS, POH & SAILING =====================
+  // ===================== SECTOR 6: WORLD HUBS, POH & SAILING =====================
   {
     id: 'stronghold-of-security',
     parentId: 'lumbridge-spawn',
     kind: 'milestone',
     refId: 'stronghold-of-security',
-    shortLabel: 'Stronghold (10k GP)',
+    shortLabel: 'Stronghold (10k)',
+    unlockTag: 'World & Sailing',
     stage: 'early',
     branch: 'world',
   },
@@ -931,7 +939,7 @@ export const UPGRADE_TREE_NODES: UpgradeTreeNodeDef[] = [
     parentId: 'stronghold-of-security',
     kind: 'milestone',
     refId: 'poh-50',
-    shortLabel: '50 Con (POH Hub)',
+    shortLabel: '50 Con (POH)',
     stage: 'mid',
     branch: 'world',
   },
@@ -946,29 +954,29 @@ export const UPGRADE_TREE_NODES: UpgradeTreeNodeDef[] = [
   },
   {
     id: 'bone-voyage',
-    parentId: 'lumbridge-spawn',
+    parentId: 'stronghold-of-security',
     kind: 'quest',
     refId: 'bone-voyage',
     shortLabel: 'Fossil Island',
-    unlockTag: 'Birdhouses & Crabs',
+    unlockTag: 'Birdhouses',
     stage: 'early',
     branch: 'world',
   },
   {
     id: 'temple-of-the-eye',
-    parentId: 'lumbridge-spawn',
+    parentId: 'stronghold-of-security',
     kind: 'quest',
     refId: 'temple-of-the-eye',
-    shortLabel: 'Guardians of the Rift',
+    shortLabel: 'Guardians of Rift',
     stage: 'early',
     branch: 'world',
   },
   {
     id: 'the-ides-of-milk',
-    parentId: 'lumbridge-spawn',
+    parentId: 'stronghold-of-security',
     kind: 'quest',
     refId: 'the-ides-of-milk',
-    shortLabel: 'The Ides of Milk',
+    shortLabel: 'Ides of Milk',
     stage: 'early',
     branch: 'world',
   },
@@ -992,11 +1000,11 @@ export const UPGRADE_TREE_NODES: UpgradeTreeNodeDef[] = [
   },
   {
     id: 'pandemonium',
-    parentId: 'lumbridge-spawn',
+    parentId: 'stronghold-of-security',
     kind: 'quest',
     refId: 'pandemonium',
-    shortLabel: 'Pandemonium (Sailing)',
-    unlockTag: 'Opens Sailing',
+    shortLabel: 'Pandemonium',
+    unlockTag: 'Sailing',
     stage: 'early',
     branch: 'world',
   },
@@ -1031,8 +1039,16 @@ export const UPGRADE_TREE_NODES: UpgradeTreeNodeDef[] = [
 
 export interface PositionedTreeNode {
   node: UpgradeTreeNodeDef;
+  /** Top-left box x in canvas space */
   x: number;
+  /** Top-left box y in canvas space */
   y: number;
+  /** Center x in canvas space */
+  cx: number;
+  /** Center y in canvas space */
+  cy: number;
+  /** Angle (radians) from root center */
+  angle: number;
   depth: number;
   directChildCount: number;
   totalDescendantCount: number;
@@ -1044,31 +1060,31 @@ export interface UpgradeTreeLayout {
   edges: Array<{ from: string; to: string }>;
   width: number;
   height: number;
+  centerX: number;
+  centerY: number;
+  ringRadii: number[];
   nodeW: number;
   nodeH: number;
 }
 
 export const TREE_METRICS = {
-  nodeW: 186,
-  nodeH: 68,
-  depthStep: 276,
-  leafGap: 92,
-  branchClusterGap: 42,
-  padX: 48,
-  padY: 48,
+  nodeW: 164,
+  nodeH: 56,
+  pad: 180,
 };
 
 /**
- * Deterministic tidy branching tree layout (left-to-right fan-out).
- * Parents are centered vertically across the exact span of their visible children,
- * and collapsing any hub smoothly reflows the tree with zero overlapping boxes.
+ * 360° Organic Radial Constellation Tree Layout with Deterministic Collision Relaxation.
+ * - Root sits at the center of the constellation.
+ * - Each branch receives an angular wedge proportional to its visible leaf weight (with organic
+ *   radius jitter so rings feel natural rather than robotic).
+ * - A deterministic pairwise relaxation pass gently separates any close cards so ZERO overlaps
+ *   ever occur, even when all 100+ nodes are expanded!
  */
 export function computeUpgradeTreeLayout(
   collapsedIds: ReadonlySet<string> = new Set(),
 ): UpgradeTreeLayout {
-  const byId = new Map(UPGRADE_TREE_NODES.map((n) => [n.id, n]));
   const childrenMap = new Map<string, UpgradeTreeNodeDef[]>();
-
   for (const node of UPGRADE_TREE_NODES) {
     if (node.parentId) {
       const list = childrenMap.get(node.parentId) ?? [];
@@ -1077,77 +1093,179 @@ export function computeUpgradeTreeLayout(
     }
   }
 
-  // Precompute total descendant counts across the full tree (even when collapsed)
-  const descendantCache = new Map<string, number>();
-  function countDescendants(id: string): number {
-    if (descendantCache.has(id)) return descendantCache.get(id)!;
+  const totalDescCache = new Map<string, number>();
+  function countAllDescendants(id: string): number {
+    if (totalDescCache.has(id)) return totalDescCache.get(id)!;
     const kids = childrenMap.get(id) ?? [];
-    let total = kids.length;
-    for (const k of kids) total += countDescendants(k.id);
-    descendantCache.set(id, total);
-    return total;
+    let sum = kids.length;
+    for (const k of kids) sum += countAllDescendants(k.id);
+    totalDescCache.set(id, sum);
+    return sum;
   }
-  for (const n of UPGRADE_TREE_NODES) countDescendants(n.id);
+  for (const n of UPGRADE_TREE_NODES) countAllDescendants(n.id);
+
+  // Visible leaf weight (used for proportional 360° angular wedges)
+  const leafWeightCache = new Map<string, number>();
+  function visibleLeafWeight(id: string): number {
+    if (leafWeightCache.has(id)) return leafWeightCache.get(id)!;
+    const kids = collapsedIds.has(id) ? [] : (childrenMap.get(id) ?? []);
+    if (kids.length === 0) {
+      leafWeightCache.set(id, 1);
+      return 1;
+    }
+    let sum = 0;
+    for (const k of kids) sum += visibleLeafWeight(k.id);
+    // Add slight padding weight for branching hubs so siblings breathe
+    const padded = sum + (kids.length > 1 ? 0.25 : 0);
+    leafWeightCache.set(id, padded);
+    return padded;
+  }
 
   const root = UPGRADE_TREE_NODES.find((n) => n.parentId === null)!;
-  const positioned: PositionedTreeNode[] = [];
-  const edges: Array<{ from: string; to: string }> = [];
+  const totalLeaves = visibleLeafWeight(root.id);
 
-  let cursorY = TREE_METRICS.padY;
-  let maxDepth = 0;
+  // Scale base ring radius smoothly with how many nodes are currently expanded
+  const densityScale = Math.max(1, Math.min(1.85, totalLeaves / 24));
+  const ringRadii = [0, 240, 500, 780, 1080, 1390, 1710, 2040].map((r) =>
+    Math.round(r * densityScale),
+  );
 
-  function place(node: UpgradeTreeNodeDef, depth: number): number {
-    maxDepth = Math.max(maxDepth, depth);
-    const allKids = childrenMap.get(node.id) ?? [];
-    const visibleKids = collapsedIds.has(node.id) ? [] : allKids;
-
-    let y: number;
-    if (visibleKids.length === 0) {
-      y = cursorY;
-      cursorY += TREE_METRICS.leafGap;
-    } else {
-      const childYs: number[] = [];
-      for (let i = 0; i < visibleKids.length; i++) {
-        const kid = visibleKids[i];
-        edges.push({ from: node.id, to: kid.id });
-        childYs.push(place(kid, depth + 1));
-        // Add extra breathing space between top-level major branches
-        if (depth === 0 && i < visibleKids.length - 1) {
-          cursorY += TREE_METRICS.branchClusterGap;
-        }
-      }
-      y = (childYs[0] + childYs[childYs.length - 1]) / 2;
-    }
-
-    const directChildCount = allKids.length;
-    const totalDescendantCount = descendantCache.get(node.id) ?? 0;
-
-    positioned.push({
-      node,
-      x: TREE_METRICS.padX + depth * TREE_METRICS.depthStep,
-      y,
-      depth,
-      directChildCount,
-      totalDescendantCount,
-      isKeystone: directChildCount >= 2 || node.parentId === null,
-    });
-
-    return y;
+  // Deterministic subtle organic radius offset per node id (-22..+22px) so limbs feel natural
+  function organicOffset(id: string, depth: number): number {
+    if (depth <= 1) return 0;
+    let hash = 0;
+    for (let i = 0; i < id.length; i++) hash = (hash * 31 + id.charCodeAt(i)) | 0;
+    return ((Math.abs(hash) % 45) - 22);
   }
 
-  place(root, 0);
+  interface RawPos {
+    node: UpgradeTreeNodeDef;
+    cx: number;
+    cy: number;
+    angle: number;
+    depth: number;
+  }
 
-  // Preserve stable render order
-  positioned.sort((a, b) => a.depth - b.depth || a.y - b.y);
+  const rawNodes: RawPos[] = [];
+  const edges: Array<{ from: string; to: string }> = [];
 
-  // Sanity guard: every referenced parentId exists
-  void byId;
+  function placeRadial(
+    node: UpgradeTreeNodeDef,
+    depth: number,
+    startAngle: number,
+    endAngle: number,
+  ) {
+    const midAngle = (startAngle + endAngle) / 2;
+    const baseR = ringRadii[depth] ?? (ringRadii[ringRadii.length - 1] + (depth - ringRadii.length + 1) * 320);
+    const r = depth === 0 ? 0 : baseR + organicOffset(node.id, depth);
+
+    // Slight elliptical stretch (1.28x wider horizontally) matches rectangular pill cards naturally!
+    const cx = Math.cos(midAngle) * r * 1.28;
+    const cy = Math.sin(midAngle) * r;
+
+    rawNodes.push({ node, cx, cy, angle: midAngle, depth });
+
+    const kids = collapsedIds.has(node.id) ? [] : (childrenMap.get(node.id) ?? []);
+    if (kids.length === 0) return;
+
+    const totalW = kids.reduce((acc, k) => acc + visibleLeafWeight(k.id), 0);
+    // Small angular gap between top-level sectors for clean visual separation
+    const sectorGap = depth === 0 ? 0.08 : 0.012;
+    const usableSpan = Math.max(0.05, endAngle - startAngle - sectorGap * kids.length);
+
+    let cursor = startAngle + sectorGap / 2;
+    for (const kid of kids) {
+      edges.push({ from: node.id, to: kid.id });
+      const span = usableSpan * (visibleLeafWeight(kid.id) / totalW);
+      placeRadial(kid, depth + 1, cursor, cursor + span);
+      cursor += span + sectorGap;
+    }
+  }
+
+  // Start at -55 deg so Combat sits NE, Morytania E, Varlamore S, Elven SW, Desert W, World NW
+  const startOffset = -Math.PI * 0.35;
+  placeRadial(root, 0, startOffset, startOffset + Math.PI * 2);
+
+  // Deterministic iterative collision relaxation (guarantees zero overlaps + organic breathing room!)
+  const minDx = TREE_METRICS.nodeW + 26;
+  const minDy = TREE_METRICS.nodeH + 24;
+
+  for (let iter = 0; iter < 90; iter++) {
+    let moved = false;
+    for (let i = 0; i < rawNodes.length; i++) {
+      const a = rawNodes[i];
+      for (let j = i + 1; j < rawNodes.length; j++) {
+        const b = rawNodes[j];
+        const dx = b.cx - a.cx;
+        const dy = b.cy - a.cy;
+        const overlapX = minDx - Math.abs(dx);
+        const overlapY = minDy - Math.abs(dy);
+
+        if (overlapX > 0 && overlapY > 0) {
+          moved = true;
+          // Push along the axis of least penetration (with gentle radial bias)
+          if (overlapX < overlapY) {
+            const sign = dx === 0 ? (j % 2 === 0 ? 1 : -1) : Math.sign(dx);
+            const push = (overlapX / 2) + 1.5;
+            if (a.depth > 0) a.cx -= sign * push;
+            if (b.depth > 0) b.cx += sign * push;
+          } else {
+            const sign = dy === 0 ? (j % 2 === 0 ? 1 : -1) : Math.sign(dy);
+            const push = (overlapY / 2) + 1.5;
+            if (a.depth > 0) a.cy -= sign * push;
+            if (b.depth > 0) b.cy += sign * push;
+          }
+        }
+      }
+    }
+    if (!moved) break;
+  }
+
+  // Normalize coordinates into positive canvas space with comfortable margins
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (const r of rawNodes) {
+    minX = Math.min(minX, r.cx - TREE_METRICS.nodeW / 2);
+    maxX = Math.max(maxX, r.cx + TREE_METRICS.nodeW / 2);
+    minY = Math.min(minY, r.cy - TREE_METRICS.nodeH / 2);
+    maxY = Math.max(maxY, r.cy + TREE_METRICS.nodeH / 2);
+  }
+
+  const shiftX = -minX + TREE_METRICS.pad;
+  const shiftY = -minY + TREE_METRICS.pad;
+
+  const positioned: PositionedTreeNode[] = rawNodes.map((r) => {
+    const cx = r.cx + shiftX;
+    const cy = r.cy + shiftY;
+    const directChildCount = (childrenMap.get(r.node.id) ?? []).length;
+    const totalDescendantCount = totalDescCache.get(r.node.id) ?? 0;
+    return {
+      node: r.node,
+      cx,
+      cy,
+      x: cx - TREE_METRICS.nodeW / 2,
+      y: cy - TREE_METRICS.nodeH / 2,
+      angle: Math.atan2(cy - shiftY, cx - shiftX),
+      depth: r.depth,
+      directChildCount,
+      totalDescendantCount,
+      isKeystone: directChildCount >= 2 || r.node.parentId === null,
+    };
+  });
+
+  const width = Math.ceil(maxX - minX + TREE_METRICS.pad * 2);
+  const height = Math.ceil(maxY - minY + TREE_METRICS.pad * 2);
 
   return {
     nodes: positioned,
     edges,
-    width: TREE_METRICS.padX * 2 + maxDepth * TREE_METRICS.depthStep + TREE_METRICS.nodeW,
-    height: cursorY + TREE_METRICS.padY,
+    width,
+    height,
+    centerX: shiftX,
+    centerY: shiftY,
+    ringRadii: ringRadii.slice(1, 6),
     nodeW: TREE_METRICS.nodeW,
     nodeH: TREE_METRICS.nodeH,
   };

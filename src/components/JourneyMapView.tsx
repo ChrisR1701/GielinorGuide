@@ -422,22 +422,27 @@ export function JourneyMapView() {
 
   const hasCenteredRef = useRef(false);
 
-  const centerOnRoot = (targetLayout = layout, targetZoom = 0.68) => {
+  const centerOnRoot = (targetLayout = layout, targetZoom?: number) => {
     const el = viewportRef.current;
-    const rootPos = targetLayout.nodes.find((n) => n.node.id === 'lumbridge-spawn');
-    if (!el || !rootPos) return;
+    if (!el) return;
     const rect = el.getBoundingClientRect();
-    setZoom(targetZoom);
+    let z = targetZoom;
+    if (z === undefined) {
+      const fitX = (rect.width - 48) / targetLayout.width;
+      const fitY = (rect.height - 48) / targetLayout.height;
+      z = Math.max(0.24, Math.min(0.76, Number(Math.min(fitX, fitY).toFixed(3))));
+    }
+    setZoom(z);
     setPan({
-      x: 24,
-      y: rect.height * 0.5 - (rootPos.y + targetLayout.nodeH / 2) * targetZoom,
+      x: rect.width * 0.5 - targetLayout.centerX * z,
+      y: rect.height * 0.5 - targetLayout.centerY * z,
     });
   };
 
   useEffect(() => {
     if (hasCenteredRef.current) return;
     hasCenteredRef.current = true;
-    centerOnRoot(layout, 0.68);
+    centerOnRoot(layout);
   }, [layout]);
 
   const toggleCollapse = (nodeId: string) => {
@@ -454,52 +459,47 @@ export function JourneyMapView() {
     setCollapsedIds(nextCollapsed);
     setSelectedId(null);
     const nextLayout = computeUpgradeTreeLayout(nextCollapsed);
-    centerOnRoot(nextLayout, 0.68);
+    centerOnRoot(nextLayout);
   };
 
   const expandAll = () => {
     const empty = new Set<string>();
     setCollapsedIds(empty);
     const nextLayout = computeUpgradeTreeLayout(empty);
-    centerOnRoot(nextLayout, 0.56);
+    centerOnRoot(nextLayout);
   };
 
   const centerOnNode = (nodeId: string, desiredZoom?: number) => {
-    // Ensure ancestors are expanded if jumping to a collapsed descendant
-    setCollapsedIds((prev) => {
-      const next = new Set(prev);
-      let curr = TREE_NODE_BY_ID.get(nodeId)?.parentId ?? null;
-      while (curr) {
-        next.delete(curr);
-        curr = TREE_NODE_BY_ID.get(curr)?.parentId ?? null;
+    let nextCollapsed = collapsedIds;
+    let changed = false;
+    let curr = TREE_NODE_BY_ID.get(nodeId)?.parentId ?? null;
+    while (curr) {
+      if (nextCollapsed.has(curr)) {
+        if (!changed) {
+          nextCollapsed = new Set(collapsedIds);
+          changed = true;
+        }
+        nextCollapsed.delete(curr);
       }
-      return next;
-    });
+      curr = TREE_NODE_BY_ID.get(curr)?.parentId ?? null;
+    }
+    if (changed) setCollapsedIds(nextCollapsed);
 
+    const activeLayout = changed ? computeUpgradeTreeLayout(nextCollapsed) : layout;
     const el = viewportRef.current;
-    const pos = resolvedMap.get(nodeId)?.pos;
+    const pos = activeLayout.nodes.find((n) => n.node.id === nodeId);
     if (!el || !pos) return;
     const rect = el.getBoundingClientRect();
     const z = desiredZoom ?? Math.max(zoom, 0.72);
     if (desiredZoom) setZoom(z);
     setPan({
-      x: rect.width * 0.3 - pos.x * z,
-      y: rect.height * 0.5 - (pos.y + layout.nodeH / 2) * z,
+      x: rect.width * 0.5 - pos.cx * z,
+      y: rect.height * 0.5 - pos.cy * z,
     });
   };
 
   const fitTree = () => {
-    const el = viewportRef.current;
-    if (!el) return;
-    const rect = el.getBoundingClientRect();
-    const fitX = (rect.width - 36) / layout.width;
-    const fitY = (rect.height - 36) / layout.height;
-    const nextZoom = Math.max(0.22, Math.min(0.95, Number(Math.min(fitX, fitY).toFixed(3))));
-    setZoom(nextZoom);
-    setPan({
-      x: Math.max(12, (rect.width - layout.width * nextZoom) / 2),
-      y: Math.max(12, (rect.height - layout.height * nextZoom) / 2),
-    });
+    centerOnRoot(layout);
   };
 
   const handleToggleNodeCompletion = (meta: ResolvedTreeNodeMeta) => {
@@ -767,60 +767,58 @@ export function JourneyMapView() {
             }}
             className="relative"
           >
-            {/* Clean Organic Branching Tree Curves */}
+            {/* Concentric Progression Aura Rings & Organic 360° Radial Branch Curves */}
             <svg
               width={layout.width}
               height={layout.height}
               className="pointer-events-none absolute inset-0"
             >
-              <defs>
-                <marker
-                  id="tree-arrow-gold"
-                  viewBox="0 0 10 10"
-                  refX="8"
-                  refY="5"
-                  markerWidth="6"
-                  markerHeight="6"
-                  orient="auto-start-reverse"
-                >
-                  <path d="M 0 1 L 10 5 L 0 9 z" fill="#f0c654" />
-                </marker>
-                <marker
-                  id="tree-arrow-green"
-                  viewBox="0 0 10 10"
-                  refX="8"
-                  refY="5"
-                  markerWidth="6"
-                  markerHeight="6"
-                  orient="auto-start-reverse"
-                >
-                  <path d="M 0 1 L 10 5 L 0 9 z" fill="#45ca76" />
-                </marker>
-                <marker
-                  id="tree-arrow-muted"
-                  viewBox="0 0 10 10"
-                  refX="8"
-                  refY="5"
-                  markerWidth="5"
-                  markerHeight="5"
-                  orient="auto-start-reverse"
-                >
-                  <path d="M 0 1 L 10 5 L 0 9 z" fill="#6b5a47" />
-                </marker>
-              </defs>
+              {/* Soft elliptical constellation rings around Lumbridge Spawn */}
+              {layout.ringRadii.map((radius, idx) => (
+                <ellipse
+                  key={`ring-${idx}`}
+                  cx={layout.centerX}
+                  cy={layout.centerY}
+                  rx={radius * 1.28}
+                  ry={radius}
+                  fill="none"
+                  stroke="#d49b24"
+                  strokeOpacity={0.075}
+                  strokeWidth={1.5}
+                  strokeDasharray="6 10"
+                />
+              ))}
 
-              {/* Primary Tree Branches (Parent -> Child fan-out) */}
+              {/* Soft golden radial glow behind Lumbridge Spawn */}
+              <circle
+                cx={layout.centerX}
+                cy={layout.centerY}
+                r={150}
+                fill="#d49b24"
+                fillOpacity={0.055}
+              />
+
+              {/* Primary Radial Tree Branches (Parent Center -> Child Center with organic tangent bend) */}
               {layout.edges.map((edge) => {
                 const from = resolvedMap.get(edge.from);
                 const to = resolvedMap.get(edge.to);
                 if (!from || !to) return null;
 
-                const x1 = from.pos.x + layout.nodeW;
-                const y1 = from.pos.y + layout.nodeH / 2;
-                const x2 = to.pos.x;
-                const y2 = to.pos.y + layout.nodeH / 2;
-                const midX = x1 + (x2 - x1) * 0.5;
-                const path = `M ${x1} ${y1} C ${midX} ${y1}, ${midX} ${y2}, ${x2} ${y2}`;
+                const x1 = from.pos.cx;
+                const y1 = from.pos.cy;
+                const x2 = to.pos.cx;
+                const y2 = to.pos.cy;
+
+                // Control point bends organically along the radial line from root center
+                const midX = (x1 + x2) / 2;
+                const midY = (y1 + y2) / 2;
+                const vx = x2 - x1;
+                const vy = y2 - y1;
+                // Subtle perpendicular organic bow (alternating gently by target id)
+                const bend = (to.node.id.length % 2 === 0 ? 1 : -1) * 0.14;
+                const ctrlX = midX - vy * bend;
+                const ctrlY = midY + vx * bend;
+                const path = `M ${x1} ${y1} Q ${ctrlX} ${ctrlY}, ${x2} ${y2}`;
 
                 const isHighlighted =
                   focusId !== null &&
@@ -835,28 +833,25 @@ export function JourneyMapView() {
                 const frontierEdge =
                   from.state === 'completed' &&
                   (to.state === 'unlockable' || to.state === 'in_progress');
+                const branchColor = BRANCH_ACCENT.get(to.node.branch) ?? '#7c6850';
 
-                let stroke = '#5a4c3d';
-                let marker = 'url(#tree-arrow-muted)';
+                let stroke = branchColor;
                 let strokeWidth = 1.75;
-                let opacity = focusId ? 0.1 : 0.45;
+                let opacity = focusId ? 0.08 : 0.3;
 
                 if (bothDone) {
                   stroke = '#22b058';
-                  marker = 'url(#tree-arrow-green)';
-                  strokeWidth = 2.4;
-                  opacity = focusId ? (isHighlighted ? 1 : 0.14) : 0.85;
+                  strokeWidth = 2.8;
+                  opacity = focusId ? (isHighlighted ? 1 : 0.12) : 0.85;
                 } else if (frontierEdge) {
-                  stroke = '#e5b134';
-                  marker = 'url(#tree-arrow-gold)';
-                  strokeWidth = 2.4;
-                  opacity = focusId ? (isHighlighted ? 1 : 0.18) : 0.92;
+                  stroke = '#f0c654';
+                  strokeWidth = 2.6;
+                  opacity = focusId ? (isHighlighted ? 1 : 0.16) : 0.92;
                 }
 
                 if (isHighlighted) {
                   stroke = bothDone ? '#45ca76' : '#f0c654';
-                  marker = bothDone ? 'url(#tree-arrow-green)' : 'url(#tree-arrow-gold)';
-                  strokeWidth = 3;
+                  strokeWidth = 3.4;
                   opacity = 1;
                 }
 
@@ -868,37 +863,34 @@ export function JourneyMapView() {
                     stroke={stroke}
                     strokeWidth={strokeWidth}
                     strokeOpacity={opacity}
-                    markerEnd={marker}
+                    strokeLinecap="round"
                   />
                 );
               })}
 
-              {/* Cross-branch secondary prerequisites (ONLY drawn when focused to keep tree clutter-free!) */}
+              {/* Cross-branch secondary prerequisites (ONLY drawn when focused!) */}
               {focusId &&
                 (TREE_NODE_BY_ID.get(focusId)?.crossLinks ?? []).map((srcId) => {
                   const from = resolvedMap.get(srcId);
                   const to = resolvedMap.get(focusId);
                   if (!from || !to) return null;
-                  const x1 = from.pos.x + layout.nodeW;
-                  const y1 = from.pos.y + layout.nodeH / 2;
-                  const x2 = to.pos.x;
-                  const y2 = to.pos.y + layout.nodeH / 2;
-                  const cp = Math.max(80, Math.abs(x2 - x1) * 0.4);
-                  const path = `M ${x1} ${y1} C ${x1 + cp} ${y1}, ${x2 - cp} ${y2}, ${x2} ${y2}`;
+                  const x1 = from.pos.cx;
+                  const y1 = from.pos.cy;
+                  const x2 = to.pos.cx;
+                  const y2 = to.pos.cy;
+                  const ctrlX = (x1 + x2) / 2 - (y2 - y1) * 0.18;
+                  const ctrlY = (y1 + y2) / 2 + (x2 - x1) * 0.18;
+                  const path = `M ${x1} ${y1} Q ${ctrlX} ${ctrlY}, ${x2} ${y2}`;
                   return (
                     <path
                       key={`cross:${srcId}->${focusId}`}
                       d={path}
                       fill="none"
                       stroke={from.state === 'completed' ? '#45ca76' : '#f0c654'}
-                      strokeWidth={2}
-                      strokeOpacity={0.85}
-                      strokeDasharray="6 5"
-                      markerEnd={
-                        from.state === 'completed'
-                          ? 'url(#tree-arrow-green)'
-                          : 'url(#tree-arrow-gold)'
-                      }
+                      strokeWidth={2.2}
+                      strokeOpacity={0.9}
+                      strokeDasharray="7 6"
+                      strokeLinecap="round"
                     />
                   );
                 })}
@@ -907,6 +899,7 @@ export function JourneyMapView() {
             {/* Upgrade Tree Nodes */}
             {resolvedList.map((meta) => {
               const { pos, node } = meta;
+              const isRoot = node.parentId === null;
               const isSelected = selectedId === node.id;
               const isPinned = profile.pinnedGoalId === node.refId;
               const isCollapsed = collapsedIds.has(node.id);
@@ -915,16 +908,21 @@ export function JourneyMapView() {
               const dimmed = !matchesFilter || !inLineage;
               const branchColor = BRANCH_ACCENT.get(node.branch) ?? '#d49b24';
 
-              const stateClasses =
-                meta.state === 'completed'
-                  ? 'border-success-500/85 bg-success-950/85 text-success-50'
+              const stateClasses = isRoot
+                ? 'border-primary-300 bg-primary-950/95 text-primary-100 shadow-[0_0_32px_rgba(229,177,52,0.45)]'
+                : meta.state === 'completed'
+                  ? 'border-success-500/85 bg-success-950/90 text-success-50 shadow-[0_4px_14px_rgba(0,0,0,0.4)]'
                   : meta.state === 'in_progress'
-                    ? 'border-warning-400 bg-warning-950/85 text-warning-50 shadow-[0_0_20px_rgba(245,158,11,0.32)]'
+                    ? 'border-warning-400 bg-warning-950/90 text-warning-50 shadow-[0_0_22px_rgba(245,158,11,0.36)]'
                     : meta.state === 'unlockable'
-                      ? 'border-primary-400 bg-surface-900 text-primary-50 shadow-[0_0_22px_rgba(229,177,52,0.34)]'
+                      ? 'border-primary-400 bg-surface-900 text-primary-50 shadow-[0_0_24px_rgba(229,177,52,0.36)]'
                       : meta.state === 'almost_ready'
                         ? 'border-warning-700/75 bg-surface-900/95 text-surface-100'
-                        : 'border-surface-700/75 bg-surface-950/90 text-surface-400';
+                        : 'border-surface-700/75 bg-surface-950/92 text-surface-400';
+
+              // Position +N expand/collapse bud cleanly on the outward radial edge of the pill!
+              const budLeft = layout.nodeW / 2 + Math.cos(pos.angle) * (layout.nodeW / 2 + 8);
+              const budTop = layout.nodeH / 2 + Math.sin(pos.angle) * (layout.nodeH / 2 + 8);
 
               return (
                 <div
@@ -936,8 +934,8 @@ export function JourneyMapView() {
                     height: layout.nodeH,
                   }}
                   className={`absolute transition duration-150 ${
-                    isSelected ? 'z-30' : 'z-10 hover:z-20'
-                  } ${dimmed ? 'opacity-25' : 'opacity-100'}`}
+                    isSelected ? 'z-30' : isRoot ? 'z-20' : 'z-10 hover:z-20'
+                  } ${dimmed ? 'opacity-20' : 'opacity-100'}`}
                 >
                   <button
                     type="button"
@@ -945,28 +943,25 @@ export function JourneyMapView() {
                     onMouseLeave={() => setHoveredId((prev) => (prev === node.id ? null : prev))}
                     onClick={() => setSelectedId((prev) => (prev === node.id ? null : node.id))}
                     onDoubleClick={() => handleToggleNodeCompletion(meta)}
-                    className={`relative flex h-full w-full flex-col justify-between overflow-hidden rounded-xl border px-3 py-2 text-left transition hover:scale-[1.03] ${stateClasses} ${
-                      pos.isKeystone ? 'border-2' : ''
+                    className={`relative flex h-full w-full flex-col justify-between overflow-hidden rounded-full border px-4 py-1.5 text-left transition hover:scale-[1.05] ${stateClasses} ${
+                      pos.isKeystone || isRoot ? 'border-2' : ''
                     } ${
                       isSelected
                         ? 'ring-2 ring-primary-300 ring-offset-2 ring-offset-surface-950'
                         : ''
                     }`}
                   >
-                    {/* Branch color strip on left edge */}
-                    <span
-                      className="absolute inset-y-0 left-0 w-1"
-                      style={{ backgroundColor: branchColor }}
-                    />
-
-                    <div className="flex items-center justify-between gap-1 pl-1">
-                      <span className="flex items-center gap-1 text-[10px] font-semibold tracking-wide uppercase opacity-85">
+                    <div className="flex items-center justify-between gap-1">
+                      <span
+                        className="flex items-center gap-1 text-[9px] font-bold tracking-wider uppercase"
+                        style={{ color: isRoot ? '#f6dc8d' : branchColor }}
+                      >
                         <KindIcon kind={node.kind} />
                         {node.unlockTag ?? node.kind}
                       </span>
                       <span className="flex items-center gap-1">
                         {isPinned && <Pin className="h-3 w-3 text-primary-300" />}
-                        {meta.state === 'completed' && (
+                        {meta.state === 'completed' && !isRoot && (
                           <CheckCircle2 className="h-3.5 w-3.5 text-success-400" />
                         )}
                         {meta.state === 'in_progress' && (
@@ -978,34 +973,38 @@ export function JourneyMapView() {
                       </span>
                     </div>
 
-                    <div className="flex items-center justify-between gap-1 pl-1">
-                      <span className="truncate font-display text-xs font-bold leading-tight">
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="truncate font-display text-[11px] font-bold leading-tight">
                         {node.shortLabel}
                       </span>
-                      {pos.directChildCount >= 2 && (
-                        <span className="shrink-0 rounded bg-surface-950/75 px-1.5 py-0.5 text-[9px] font-bold text-primary-300">
+                      {pos.directChildCount >= 2 && !isRoot && (
+                        <span className="shrink-0 rounded-full bg-surface-950/75 px-1.5 py-0.5 text-[9px] font-bold text-primary-300">
                           +{pos.directChildCount}
                         </span>
                       )}
                     </div>
                   </button>
 
-                  {/* Collapse / Expand Stub on right edge for any parent node */}
-                  {pos.directChildCount > 0 && node.parentId !== null && (
+                  {/* Outward-facing Collapse / Expand Bud */}
+                  {pos.directChildCount > 0 && !isRoot && (
                     <button
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
                         toggleCollapse(node.id);
                       }}
+                      style={{
+                        left: budLeft,
+                        top: budTop,
+                      }}
                       title={
                         isCollapsed
                           ? `Expand ${pos.totalDescendantCount} unlocks behind ${node.shortLabel}`
                           : `Collapse branch behind ${node.shortLabel}`
                       }
-                      className={`absolute top-1/2 -right-3.5 z-30 flex h-6 min-w-6 -translate-y-1/2 items-center justify-center rounded-full border px-1 text-[10px] font-bold shadow-md transition ${
+                      className={`absolute z-30 flex h-6 min-w-6 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border px-1.5 text-[10px] font-bold shadow-lg transition ${
                         isCollapsed
-                          ? 'border-primary-400 bg-primary-500 text-surface-950 hover:scale-110'
+                          ? 'border-primary-300 bg-primary-500 text-surface-950 hover:scale-110'
                           : 'border-surface-600 bg-surface-900 text-surface-300 hover:border-primary-400 hover:text-primary-200'
                       }`}
                     >
