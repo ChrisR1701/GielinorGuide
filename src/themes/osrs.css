@@ -1,0 +1,224 @@
+[data-theme='osrs'] {
+  --spacing: 0.25rem;
+  --text-scaling: 1;
+
+  --base-font-color: var(--color-surface-950);
+  --base-font-color-dark: var(--color-surface-100);
+  --base-font-family: 'Inter', system-ui, -apple-system, sans-serif;
+  --base-font-size: inherit;
+  --base-line-height: inherit;
+  --base-font-weight: 400;
+  --base-font-style: normal;
+  --base-letter-spacing: 0em;
+
+  --heading-font-color: var(--color-surface-950);
+  --heading-font-color-dark: var(--color-primary-300);
+  --heading-font-family: 'Cinzel', Georgia, serif;
+  --heading-font-weight: 700;
+  --heading-font-style: normal;
+  --heading-letter-spacing: 0.02em;
+
+  --anchor-font-color: var(--color-primary-600);
+  --anchor-font-color-dark: var(--color-primary-400);
+  --anchor-font-family: inherit;
+  --anchor-font-size: inherit;
+  --anchor-line-height: inherit;
+  --anchor-font-weight: 500;
+  --anchor-font-style: normal;
+  --anchor-letter-spacing: inherit;
+  --anchor-text-decoration: none;
+  --anchor-text-decoration-hover: underline;
+  --anchor-text-decoration-active: none;
+  --anchor-text-decoration-focus: none;
+
+  --body-background-color: var(--color-surface-100);
+  --body-background-color-dark: var(--color-surface-950);
+
+  --radius-base: 0.375rem;
+  --radius-container: 0.625rem;
+  --default-border-width: 1px;
+  --default-divide-width: 1px;
+  --default-ring-width: 1px;
+
+  /* Primary: OSRS Gilded Gold */
+  --color-primary-50: #fdf8e7;
+  --color-primary-100: #faedc2;
+  --color-primary-200: #f6dc8d;
+  --color-primary-300: #f0c654;
+  --color-primary-400: #e5b134;
+  --color-primary-500: #d49b24;
+  --color-primary-600: #b57c19;
+  --color-primary-700: #915d16;
+  --color-primary-800: #774a19;
+  --color-primary-900: #633d1a;
+  --color-primary-950: #39200b;
+  --color-primary-contrast-dark: #1c1610;
+  --color-primary-contrast-light: #fdf8e7;
+  --color-primary-contrast-50: var(--color-primary-contrast-dark);
+  --color-primary-contrast-100: var(--color-primary-contrast-dark);
+  --color-primary-contrast-200: var(--color-primary-contrast-dark);
+  --color-primary-contrast-300: var(--color-primary-contrast-dark);
+  --color-primary-contrast-400: var(--color-primary-contrast-dark);
+  --color-primary-contrast-500: var(--color-primary-contrast-dark);
+  --color-primary-contrast-600: var(--color-primary-contrast-light);
+  --color-primary-contrast-700: var(--color-primary-contrast-light);
+  --color-primary-contrast-800: var(--color-primary-contrast-light);
+  --color-primary-contrast-900: var(--color-primary-contrast-light);
+  --color-primary-contrast-950: var(--color-primary-contrast-light);
+
+  /* Secondary: Rune Armour Teal */
+  --color-secondary-50: #effbfa;
+  --color-secondary-100: #d6f4f2;
+  --color-secondary-200: #b1e8e5;
+  --color-secondary-300: #7bd6d2;
+  --color-secondary-400: #46bcb9;
+  --color-secondary-500: #2ca09e;
+  --color-secondary-600: #258082;
+  --color-secondary-700: #24676b;
+  --color-secondary-800: #245559;
+  --color-secondary-900: #21474b;
+  --color-secondary-950: #102a2e;
+  --color-secondary-contrast-dark: #0e1e20;
+  --color-secondary-contrast-light: #effbfa;
+  --color-secondary-contrast-50: var(--color-secondary-contrast-dark);
+  --color-secondary-contrast-100: var(--color-secondary-contrast-dark);
+  --color-secondary-contrast-200: var(--color-secondary-contrast-dark);
+  --color-secondary-contrast-300: var(--color-secondary-contrast-dark);
+  --color-secondary-contrast-400: var(--color-secondary-contrast-dark);
+  --color-secondary-contrast-500: var(--color-secondary-contrast-light);
+  --color-secondary-contrast-600: var(--color-secondary-contrast-light);
+  --color-secondary-contrast-700: var(--color-secondary-contrast-light);
+  --color-secondary-contrast-800: var(--color-secondary-contrast-light);
+  --color-secondary-contrast-900: var(--color-secondary-contrast-light);
+  --color-secondary-contrast-950: var(--color-secondary-contrast-light);
+
+  /* Tertiary: Dragon Crimson */
+  --color-tertiary-50: #fdf3f1;
+  --color-tertiary-100: #fbe4df;
+  --color-tertiary-200: #f8ccc3;
+  --color-tertiary-300: #f2a898;
+  --color-tertiary-400: #e8775f;
+  --color-tertiary-500: #d65237;
+  --color-tertiary-600: #bf3c22;
+  --color-tertiary-700: #9f301b;
+  --color-tertiary-800: #842b1a;
+  --color-tertiary-900: #6f281b;
+  --color-tertiary-950: #3c1109;
+  --color-tertiary-contrast-dark: #250b06;
+  --color-tertiary-contrast-light: #fdf3f1;
+  --color-tertiary-contrast-50: var(--color-tertiary-contrast-dark);
+  --color-tertiary-contrast-100: var(--color-tertiary-contrast-dark);
+  --color-tertiary-contrast-200: var(--color-tertiary-contrast-dark);
+  --color-tertiary-contrast-300: var(--color-tertiary-contrast-dark);
+  --color-tertiary-contrast-400: var(--color-tertiary-contrast-dark);
+  --color-tertiary-contrast-500: var(--color-tertiary-contrast-light);
+  --color-tertiary-contrast-600: var(--color-tertiary-contrast-light);
+  --color-tertiary-contrast-700: var(--color-tertiary-contrast-light);
+  --color-tertiary-contrast-800: var(--color-tertiary-contrast-light);
+  --color-tertiary-contrast-900: var(--color-tertiary-contrast-light);
+  --color-tertiary-contrast-950: var(--color-tertiary-contrast-light);
+
+  /* Success: Classic OSRS Quest Complete Green */
+  --color-success-50: #eefcf2;
+  --color-success-100: #d6f7e0;
+  --color-success-200: #b0eec4;
+  --color-success-300: #7be09f;
+  --color-success-400: #45ca76;
+  --color-success-500: #22b058;
+  --color-success-600: #178e45;
+  --color-success-700: #157139;
+  --color-success-800: #155a30;
+  --color-success-900: #134a2a;
+  --color-success-950: #092917;
+  --color-success-contrast-dark: #071e10;
+  --color-success-contrast-light: #eefcf2;
+  --color-success-contrast-50: var(--color-success-contrast-dark);
+  --color-success-contrast-100: var(--color-success-contrast-dark);
+  --color-success-contrast-200: var(--color-success-contrast-dark);
+  --color-success-contrast-300: var(--color-success-contrast-dark);
+  --color-success-contrast-400: var(--color-success-contrast-dark);
+  --color-success-contrast-500: var(--color-success-contrast-dark);
+  --color-success-contrast-600: var(--color-success-contrast-light);
+  --color-success-contrast-700: var(--color-success-contrast-light);
+  --color-success-contrast-800: var(--color-success-contrast-light);
+  --color-success-contrast-900: var(--color-success-contrast-light);
+  --color-success-contrast-950: var(--color-success-contrast-light);
+
+  /* Warning: OSRS Quest In-Progress Amber */
+  --color-warning-50: #fffbeb;
+  --color-warning-100: #fef3c7;
+  --color-warning-200: #fde68a;
+  --color-warning-300: #fcd34d;
+  --color-warning-400: #fbbf24;
+  --color-warning-500: #f59e0b;
+  --color-warning-600: #d97706;
+  --color-warning-700: #b45309;
+  --color-warning-800: #92400e;
+  --color-warning-900: #78350f;
+  --color-warning-950: #451a03;
+  --color-warning-contrast-dark: #251003;
+  --color-warning-contrast-light: #fffbeb;
+  --color-warning-contrast-50: var(--color-warning-contrast-dark);
+  --color-warning-contrast-100: var(--color-warning-contrast-dark);
+  --color-warning-contrast-200: var(--color-warning-contrast-dark);
+  --color-warning-contrast-300: var(--color-warning-contrast-dark);
+  --color-warning-contrast-400: var(--color-warning-contrast-dark);
+  --color-warning-contrast-500: var(--color-warning-contrast-dark);
+  --color-warning-contrast-600: var(--color-warning-contrast-light);
+  --color-warning-contrast-700: var(--color-warning-contrast-light);
+  --color-warning-contrast-800: var(--color-warning-contrast-light);
+  --color-warning-contrast-900: var(--color-warning-contrast-light);
+  --color-warning-contrast-950: var(--color-warning-contrast-light);
+
+  /* Error: Quest Not Started / Locked Crimson */
+  --color-error-50: #fef2f2;
+  --color-error-100: #fee2e2;
+  --color-error-200: #fecaca;
+  --color-error-300: #fca5a5;
+  --color-error-400: #f87171;
+  --color-error-500: #ef4444;
+  --color-error-600: #dc2626;
+  --color-error-700: #b91c1c;
+  --color-error-800: #991b1b;
+  --color-error-900: #7f1d1d;
+  --color-error-950: #450a0a;
+  --color-error-contrast-dark: #260606;
+  --color-error-contrast-light: #fef2f2;
+  --color-error-contrast-50: var(--color-error-contrast-dark);
+  --color-error-contrast-100: var(--color-error-contrast-dark);
+  --color-error-contrast-200: var(--color-error-contrast-dark);
+  --color-error-contrast-300: var(--color-error-contrast-dark);
+  --color-error-contrast-400: var(--color-error-contrast-dark);
+  --color-error-contrast-500: var(--color-error-contrast-light);
+  --color-error-contrast-600: var(--color-error-contrast-light);
+  --color-error-contrast-700: var(--color-error-contrast-light);
+  --color-error-contrast-800: var(--color-error-contrast-light);
+  --color-error-contrast-900: var(--color-error-contrast-light);
+  --color-error-contrast-950: var(--color-error-contrast-light);
+
+  /* Surface: OSRS Stone Interface & Warm Parchment */
+  --color-surface-50: #f6f1e6;
+  --color-surface-100: #ece3d2;
+  --color-surface-200: #d9cbb3;
+  --color-surface-300: #bfa989;
+  --color-surface-400: #9e8768;
+  --color-surface-500: #7c6850;
+  --color-surface-600: #60503e;
+  --color-surface-700: #483d30;
+  --color-surface-800: #322a22;
+  --color-surface-900: #221c17;
+  --color-surface-950: #15120f;
+  --color-surface-contrast-dark: #15120f;
+  --color-surface-contrast-light: #f6f1e6;
+  --color-surface-contrast-50: var(--color-surface-contrast-dark);
+  --color-surface-contrast-100: var(--color-surface-contrast-dark);
+  --color-surface-contrast-200: var(--color-surface-contrast-dark);
+  --color-surface-contrast-300: var(--color-surface-contrast-dark);
+  --color-surface-contrast-400: var(--color-surface-contrast-dark);
+  --color-surface-contrast-500: var(--color-surface-contrast-light);
+  --color-surface-contrast-600: var(--color-surface-contrast-light);
+  --color-surface-contrast-700: var(--color-surface-contrast-light);
+  --color-surface-contrast-800: var(--color-surface-contrast-light);
+  --color-surface-contrast-900: var(--color-surface-contrast-light);
+  --color-surface-contrast-950: var(--color-surface-contrast-light);
+}
