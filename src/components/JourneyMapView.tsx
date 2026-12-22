@@ -9,11 +9,17 @@ import { Progress } from '@skeletonlabs/skeleton-react';
 import {
   Award,
   CheckCircle2,
+  ChevronRight,
   Clock,
   Crown,
   ExternalLink,
+  Focus,
+  GitFork,
+  Layers,
   Maximize2,
+  Minus,
   Pin,
+  Plus,
   Scan,
   ScrollText,
   Shield,
@@ -26,13 +32,12 @@ import { useProfile } from '../context/ProfileContext';
 import { BOSSES } from '../data/bosses';
 import { GEAR_ITEMS } from '../data/gear';
 import {
-  JOURNEY_CANVAS,
-  JOURNEY_EDGES,
-  JOURNEY_ERAS,
-  JOURNEY_NODES,
-  type JourneyEraId,
-  type JourneyNodeDef,
+  computeUpgradeTreeLayout,
+  UPGRADE_BRANCHES,
+  UPGRADE_TREE_NODES,
   type JourneyNodeKind,
+  type PositionedTreeNode,
+  type UpgradeTreeNodeDef,
 } from '../data/journey';
 import { ACCOUNT_MILESTONES } from '../data/milestones';
 import { DIARIES, QUESTS } from '../data/quests';
@@ -45,16 +50,14 @@ const DIARY_BY_ID = new Map(DIARIES.map((d) => [d.id, d]));
 const GEAR_BY_ID = new Map(GEAR_ITEMS.map((g) => [g.id, g]));
 const BOSS_BY_ID = new Map(BOSSES.map((b) => [b.id, b]));
 const MILESTONE_BY_ID = new Map(ACCOUNT_MILESTONES.map((m) => [m.id, m]));
-const NODE_BY_ID = new Map(JOURNEY_NODES.map((n) => [n.id, n]));
+const TREE_NODE_BY_ID = new Map(UPGRADE_TREE_NODES.map((n) => [n.id, n]));
+const BRANCH_ACCENT = new Map(UPGRADE_BRANCHES.map((b) => [b.id, b.accent]));
 
-const { width: CANVAS_W, height: CANVAS_H, nodeW: NODE_W, nodeH: NODE_H } = JOURNEY_CANVAS;
+type NodeVisualState = 'completed' | 'in_progress' | 'unlockable' | 'almost_ready' | 'locked';
 
-type NodeVisualState = 'completed' | 'in_progress' | 'ready' | 'almost_ready' | 'locked';
-
-interface ResolvedNodeMeta {
-  node: JourneyNodeDef;
-  x: number;
-  y: number;
+interface ResolvedTreeNodeMeta {
+  pos: PositionedTreeNode;
+  node: UpgradeTreeNodeDef;
   title: string;
   whyItMatters: string;
   advice: string;
@@ -67,9 +70,26 @@ interface ResolvedNodeMeta {
   kc?: number;
 }
 
-function resolveNodeMeta(node: JourneyNodeDef, profile: AccountProfile): ResolvedNodeMeta {
-  const { x, y } = node;
+function isNodeCompleted(node: UpgradeTreeNodeDef, profile: AccountProfile): boolean {
+  if (node.kind === 'quest') return profile.questStatuses[node.refId] === 2;
+  if (node.kind === 'diary') return profile.completedDiaries.includes(node.refId);
+  if (node.kind === 'milestone') {
+    const m = MILESTONE_BY_ID.get(node.refId);
+    return m ? isMilestoneCompleted(m, profile) : false;
+  }
+  if (node.kind === 'gear') return profile.ownedGear.includes(node.refId);
+  const b = BOSS_BY_ID.get(node.refId);
+  return b ? (profile.bossKcs[b.womMetric] ?? 0) > 0 : false;
+}
+
+function resolveTreeNodeMeta(
+  pos: PositionedTreeNode,
+  profile: AccountProfile,
+  completedSet: Set<string>,
+): ResolvedTreeNodeMeta {
+  const { node } = pos;
   const isIron = profile.accountMode === 'ironman';
+  const parentDone = node.parentId === null || completedSet.has(node.parentId);
 
   if (node.kind === 'quest') {
     const q = QUEST_BY_ID.get(node.refId)!;
@@ -80,15 +100,14 @@ function resolveNodeMeta(node: JourneyNodeDef, profile: AccountProfile): Resolve
         ? 'completed'
         : status === 1
           ? 'in_progress'
-          : req.met
-            ? 'ready'
-            : req.almostReady
+          : parentDone && req.met
+            ? 'unlockable'
+            : parentDone && req.almostReady
               ? 'almost_ready'
               : 'locked';
     return {
+      pos,
       node,
-      x,
-      y,
       title: q.title,
       whyItMatters: q.whyItMatters,
       advice: isIron ? q.ironmanAdvice : q.mainAdvice,
@@ -107,15 +126,14 @@ function resolveNodeMeta(node: JourneyNodeDef, profile: AccountProfile): Resolve
     const req = evaluateRequirements(d.requires, profile);
     const state: NodeVisualState = done
       ? 'completed'
-      : req.met
-        ? 'ready'
-        : req.almostReady
+      : parentDone && req.met
+        ? 'unlockable'
+        : parentDone && req.almostReady
           ? 'almost_ready'
           : 'locked';
     return {
+      pos,
       node,
-      x,
-      y,
       title: d.title,
       whyItMatters: d.whyItMatters,
       advice: isIron ? d.ironmanAdvice : d.mainAdvice,
@@ -134,15 +152,14 @@ function resolveNodeMeta(node: JourneyNodeDef, profile: AccountProfile): Resolve
     const req = evaluateRequirements(m.requires, profile);
     const state: NodeVisualState = done
       ? 'completed'
-      : req.met
-        ? 'ready'
-        : req.almostReady
+      : parentDone && req.met
+        ? 'unlockable'
+        : parentDone && req.almostReady
           ? 'almost_ready'
           : 'locked';
     return {
+      pos,
       node,
-      x,
-      y,
       title: m.title,
       whyItMatters: m.whyItMatters,
       advice: isIron ? m.ironmanAdvice : m.mainAdvice,
@@ -151,7 +168,7 @@ function resolveNodeMeta(node: JourneyNodeDef, profile: AccountProfile): Resolve
       missingSkills: req.missingSkills,
       missingQuests: req.missingQuests,
       missingDiaries: req.missingDiaries,
-      canPin: true,
+      canPin: node.parentId !== null,
     };
   }
 
@@ -161,15 +178,14 @@ function resolveNodeMeta(node: JourneyNodeDef, profile: AccountProfile): Resolve
     const req = evaluateRequirements(g.requires, profile);
     const state: NodeVisualState = owned
       ? 'completed'
-      : req.met
-        ? 'ready'
-        : req.almostReady
+      : parentDone && req.met
+        ? 'unlockable'
+        : parentDone && req.almostReady
           ? 'almost_ready'
           : 'locked';
     return {
+      pos,
       node,
-      x,
-      y,
       title: g.name,
       whyItMatters: g.whyItMatters,
       advice: isIron ? g.ironmanSource : g.mainSource,
@@ -186,11 +202,16 @@ function resolveNodeMeta(node: JourneyNodeDef, profile: AccountProfile): Resolve
   const kc = profile.bossKcs[b.womMetric] ?? 0;
   const req = evaluateRequirements(b.requires, profile);
   const state: NodeVisualState =
-    kc > 0 ? 'completed' : req.met ? 'ready' : req.almostReady ? 'almost_ready' : 'locked';
+    kc > 0
+      ? 'completed'
+      : parentDone && req.met
+        ? 'unlockable'
+        : parentDone && req.almostReady
+          ? 'almost_ready'
+          : 'locked';
   return {
+    pos,
     node,
-    x,
-    y,
     title: b.name,
     whyItMatters: b.whyItMatters,
     advice: isIron ? b.ironmanAdvice : b.mainAdvice,
@@ -204,7 +225,45 @@ function resolveNodeMeta(node: JourneyNodeDef, profile: AccountProfile): Resolve
   };
 }
 
-function getConnectedSets(focusId: string | null): {
+/**
+ * Computes smart initial collapsed nodes for "Frontier Focus":
+ * keeps completed nodes + their immediate unlockable frontier expanded,
+ * while folding deep locked subtrees so the tree feels crisp and progressive.
+ */
+function computeFrontierCollapsedIds(profile: AccountProfile): Set<string> {
+  const completedSet = new Set(
+    UPGRADE_TREE_NODES.filter((n) => isNodeCompleted(n, profile)).map((n) => n.id),
+  );
+  const childrenMap = new Map<string, UpgradeTreeNodeDef[]>();
+  for (const n of UPGRADE_TREE_NODES) {
+    if (n.parentId) {
+      const list = childrenMap.get(n.parentId) ?? [];
+      list.push(n);
+      childrenMap.set(n.parentId, list);
+    }
+  }
+
+  const collapsed = new Set<string>();
+  for (const n of UPGRADE_TREE_NODES) {
+    if (n.parentId === null) continue;
+    const kids = childrenMap.get(n.id) ?? [];
+    if (kids.length === 0) continue;
+    // Collapse any non-completed node that has children (its descendants are still locked behind it),
+    // UNLESS one of its descendants is already completed (e.g., player skipped ahead via GE/WikiSync)
+    const hasCompletedDescendant = (id: string): boolean => {
+      for (const k of childrenMap.get(id) ?? []) {
+        if (completedSet.has(k.id) || hasCompletedDescendant(k.id)) return true;
+      }
+      return false;
+    };
+    if (!completedSet.has(n.id) && !hasCompletedDescendant(n.id)) {
+      collapsed.add(n.id);
+    }
+  }
+  return collapsed;
+}
+
+function getLineageSets(focusId: string | null): {
   ancestors: Set<string>;
   descendants: Set<string>;
   activeNodes: Set<string>;
@@ -216,26 +275,29 @@ function getConnectedSets(focusId: string | null): {
 
   activeNodes.add(focusId);
 
-  const upQueue = [focusId];
-  while (upQueue.length > 0) {
-    const curr = upQueue.shift()!;
-    for (const e of JOURNEY_EDGES) {
-      if (e.to === curr && !ancestors.has(e.from)) {
-        ancestors.add(e.from);
-        activeNodes.add(e.from);
-        upQueue.push(e.from);
-      }
-    }
+  // Walk up parent chain to root
+  let curr = TREE_NODE_BY_ID.get(focusId)?.parentId ?? null;
+  while (curr) {
+    ancestors.add(curr);
+    activeNodes.add(curr);
+    curr = TREE_NODE_BY_ID.get(curr)?.parentId ?? null;
   }
 
-  const downQueue = [focusId];
-  while (downQueue.length > 0) {
-    const curr = downQueue.shift()!;
-    for (const e of JOURNEY_EDGES) {
-      if (e.from === curr && !descendants.has(e.to)) {
-        descendants.add(e.to);
-        activeNodes.add(e.to);
-        downQueue.push(e.to);
+  // Also include direct crossLinks in active set
+  for (const cross of TREE_NODE_BY_ID.get(focusId)?.crossLinks ?? []) {
+    ancestors.add(cross);
+    activeNodes.add(cross);
+  }
+
+  // Walk down all descendants
+  const queue = [focusId];
+  while (queue.length > 0) {
+    const id = queue.shift()!;
+    for (const n of UPGRADE_TREE_NODES) {
+      if (n.parentId === id && !descendants.has(n.id)) {
+        descendants.add(n.id);
+        activeNodes.add(n.id);
+        queue.push(n.id);
       }
     }
   }
@@ -262,11 +324,14 @@ export function JourneyMapView() {
     setPinnedGoal,
   } = useProfile();
 
+  const [collapsedIds, setCollapsedIds] = useState<Set<string>>(() =>
+    computeFrontierCollapsedIds(profile),
+  );
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [kindFilter, setKindFilter] = useState<'all' | JourneyNodeKind>('all');
-  const [zoom, setZoom] = useState(0.62);
-  const [pan, setPan] = useState({ x: 16, y: 10 });
+  const [zoom, setZoom] = useState(0.74);
+  const [pan, setPan] = useState({ x: 24, y: 20 });
   const [isDragging, setIsDragging] = useState(false);
   const dragStartRef = useRef<{ x: number; y: number; panX: number; panY: number } | null>(null);
   const viewportRef = useRef<HTMLDivElement | null>(null);
@@ -289,7 +354,7 @@ export function JourneyMapView() {
       const oldZoom = zoomRef.current;
       const oldPan = panRef.current;
       const factor = e.deltaY < 0 ? 1.1 : 0.9;
-      const nextZoom = Math.max(0.28, Math.min(1.5, Number((oldZoom * factor).toFixed(3))));
+      const nextZoom = Math.max(0.22, Math.min(1.5, Number((oldZoom * factor).toFixed(3))));
       if (nextZoom === oldZoom) return;
 
       const scaleRatio = nextZoom / oldZoom;
@@ -306,47 +371,141 @@ export function JourneyMapView() {
     return () => el.removeEventListener('wheel', onWheel);
   }, []);
 
+  const completedSet = useMemo(
+    () => new Set(UPGRADE_TREE_NODES.filter((n) => isNodeCompleted(n, profile)).map((n) => n.id)),
+    [profile],
+  );
+
+  const layout = useMemo(() => computeUpgradeTreeLayout(collapsedIds), [collapsedIds]);
+
   const resolvedMap = useMemo(() => {
-    const map = new Map<string, ResolvedNodeMeta>();
-    for (const node of JOURNEY_NODES) {
-      map.set(node.id, resolveNodeMeta(node, profile));
+    const map = new Map<string, ResolvedTreeNodeMeta>();
+    for (const pos of layout.nodes) {
+      map.set(pos.node.id, resolveTreeNodeMeta(pos, profile, completedSet));
     }
     return map;
-  }, [profile]);
+  }, [layout.nodes, profile, completedSet]);
 
   const resolvedList = useMemo(() => Array.from(resolvedMap.values()), [resolvedMap]);
 
-  const completedCount = resolvedList.filter((m) => m.state === 'completed').length;
-  const readyCount = resolvedList.filter(
-    (m) => m.state === 'ready' || m.state === 'in_progress',
+  // Global stats across entire tree (even collapsed nodes)
+  const totalNonRoot = UPGRADE_TREE_NODES.length - 1;
+  const totalCompleted = UPGRADE_TREE_NODES.filter(
+    (n) => n.parentId !== null && completedSet.has(n.id),
   ).length;
-  const completionPct = Math.round((completedCount / resolvedList.length) * 100);
+  const completionPct = Math.round((totalCompleted / totalNonRoot) * 100);
 
-  // Active focus for path highlighting: pinned selection takes precedence, else live hover preview
+  const frontierNodes = useMemo(
+    () =>
+      resolvedList.filter(
+        (m) => m.node.parentId !== null && (m.state === 'unlockable' || m.state === 'in_progress'),
+      ),
+    [resolvedList],
+  );
+
   const focusId = selectedId ?? hoveredId;
-
   const { ancestors, descendants, activeNodes } = useMemo(
-    () => getConnectedSets(focusId),
+    () => getLineageSets(focusId),
     [focusId],
   );
 
   const selectedMeta = selectedId ? resolvedMap.get(selectedId) ?? null : null;
 
-  const directParents = useMemo(() => {
+  const selectedChildren = useMemo(() => {
     if (!selectedId) return [];
-    return JOURNEY_EDGES.filter((e) => e.to === selectedId)
-      .map((e) => resolvedMap.get(e.from))
-      .filter((m): m is ResolvedNodeMeta => Boolean(m));
-  }, [selectedId, resolvedMap]);
+    return UPGRADE_TREE_NODES.filter((n) => n.parentId === selectedId).map((child) => ({
+      node: child,
+      completed: completedSet.has(child.id),
+      visible: resolvedMap.has(child.id),
+    }));
+  }, [selectedId, completedSet, resolvedMap]);
 
-  const directChildren = useMemo(() => {
-    if (!selectedId) return [];
-    return JOURNEY_EDGES.filter((e) => e.from === selectedId)
-      .map((e) => resolvedMap.get(e.to))
-      .filter((m): m is ResolvedNodeMeta => Boolean(m));
-  }, [selectedId, resolvedMap]);
+  const hasCenteredRef = useRef(false);
 
-  const handleToggleNodeCompletion = (meta: ResolvedNodeMeta) => {
+  const centerOnRoot = (targetLayout = layout, targetZoom = 0.68) => {
+    const el = viewportRef.current;
+    const rootPos = targetLayout.nodes.find((n) => n.node.id === 'lumbridge-spawn');
+    if (!el || !rootPos) return;
+    const rect = el.getBoundingClientRect();
+    setZoom(targetZoom);
+    setPan({
+      x: 24,
+      y: rect.height * 0.5 - (rootPos.y + targetLayout.nodeH / 2) * targetZoom,
+    });
+  };
+
+  useEffect(() => {
+    if (hasCenteredRef.current) return;
+    hasCenteredRef.current = true;
+    centerOnRoot(layout, 0.68);
+  }, [layout]);
+
+  const toggleCollapse = (nodeId: string) => {
+    setCollapsedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(nodeId)) next.delete(nodeId);
+      else next.add(nodeId);
+      return next;
+    });
+  };
+
+  const applyFrontierFocus = () => {
+    const nextCollapsed = computeFrontierCollapsedIds(profile);
+    setCollapsedIds(nextCollapsed);
+    setSelectedId(null);
+    const nextLayout = computeUpgradeTreeLayout(nextCollapsed);
+    centerOnRoot(nextLayout, 0.68);
+  };
+
+  const expandAll = () => {
+    const empty = new Set<string>();
+    setCollapsedIds(empty);
+    const nextLayout = computeUpgradeTreeLayout(empty);
+    centerOnRoot(nextLayout, 0.56);
+  };
+
+  const centerOnNode = (nodeId: string, desiredZoom?: number) => {
+    // Ensure ancestors are expanded if jumping to a collapsed descendant
+    setCollapsedIds((prev) => {
+      const next = new Set(prev);
+      let curr = TREE_NODE_BY_ID.get(nodeId)?.parentId ?? null;
+      while (curr) {
+        next.delete(curr);
+        curr = TREE_NODE_BY_ID.get(curr)?.parentId ?? null;
+      }
+      return next;
+    });
+
+    const el = viewportRef.current;
+    const pos = resolvedMap.get(nodeId)?.pos;
+    if (!el || !pos) return;
+    const rect = el.getBoundingClientRect();
+    const z = desiredZoom ?? Math.max(zoom, 0.72);
+    if (desiredZoom) setZoom(z);
+    setPan({
+      x: rect.width * 0.3 - pos.x * z,
+      y: rect.height * 0.5 - (pos.y + layout.nodeH / 2) * z,
+    });
+  };
+
+  const fitTree = () => {
+    const el = viewportRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const fitX = (rect.width - 36) / layout.width;
+    const fitY = (rect.height - 36) / layout.height;
+    const nextZoom = Math.max(0.22, Math.min(0.95, Number(Math.min(fitX, fitY).toFixed(3))));
+    setZoom(nextZoom);
+    setPan({
+      x: Math.max(12, (rect.width - layout.width * nextZoom) / 2),
+      y: Math.max(12, (rect.height - layout.height * nextZoom) / 2),
+    });
+  };
+
+  const handleToggleNodeCompletion = (meta: ResolvedTreeNodeMeta) => {
+    if (meta.node.parentId === null) return; // Root spawn stays completed
+    const wasComplete = meta.state === 'completed';
+
     if (meta.node.kind === 'quest') {
       cycleQuestStatus(meta.node.refId);
     } else if (meta.node.kind === 'diary') {
@@ -359,6 +518,16 @@ export function JourneyMapView() {
       const b = BOSS_BY_ID.get(meta.node.refId)!;
       const currentKc = profile.bossKcs[b.womMetric] ?? 0;
       setBossKc(b.womMetric, currentKc > 0 ? 0 : 1);
+    }
+
+    // Automatically unfurl the newly unlocked children when completing a node!
+    if (!wasComplete && meta.pos.directChildCount > 0) {
+      setCollapsedIds((prev) => {
+        if (!prev.has(meta.node.id)) return prev;
+        const next = new Set(prev);
+        next.delete(meta.node.id);
+        return next;
+      });
     }
   };
 
@@ -380,59 +549,59 @@ export function JourneyMapView() {
     dragStartRef.current = null;
   };
 
-  const jumpToEra = (eraId: JourneyEraId) => {
-    const info = JOURNEY_ERAS.find((s) => s.id === eraId);
-    if (!info) return;
-    const targetZoom = Math.max(zoom, 0.58);
-    setZoom(targetZoom);
-    setPan({ x: Math.min(18, -info.xStart * targetZoom + 24), y: 10 });
-  };
-
-  const fitAll = () => {
-    const el = viewportRef.current;
-    if (!el) {
-      setZoom(0.32);
-      setPan({ x: 10, y: 10 });
-      return;
-    }
-    const rect = el.getBoundingClientRect();
-    const fitX = (rect.width - 24) / CANVAS_W;
-    const fitY = (rect.height - 24) / CANVAS_H;
-    const nextZoom = Math.max(0.28, Math.min(0.8, Number(Math.min(fitX, fitY).toFixed(3))));
-    const offsetX = (rect.width - CANVAS_W * nextZoom) / 2;
-    const offsetY = (rect.height - CANVAS_H * nextZoom) / 2;
-    setZoom(nextZoom);
-    setPan({ x: Math.max(8, offsetX), y: Math.max(8, offsetY) });
-  };
-
-  const resetView = () => {
-    setZoom(0.62);
-    setPan({ x: 16, y: 10 });
-  };
-
   return (
     <div className="space-y-4">
-      {/* Top Journey Controls & Progress Bar */}
+      {/* Top Controls Bar */}
       <section className="osrs-panel rounded-xl p-4">
         <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
           <div className="space-y-1">
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="font-display text-base font-bold text-primary-200">
-                Gielinor 7-Era Journey Map
+                Gielinor Upgrade Tree
               </h2>
               <span className="badge preset-tonal-success text-[11px] font-semibold">
-                {completedCount}/{resolvedList.length} Complete ({completionPct}%)
+                {totalCompleted}/{totalNonRoot} Unlocked ({completionPct}%)
               </span>
               <span className="badge preset-filled-primary-500 text-[11px] font-bold">
-                {readyCount} Ready Next
+                {frontierNodes.length} Ready to Unlock
               </span>
             </div>
             <p className="text-xs text-surface-400">
-              Hover any node to preview its connections • Click to lock & inspect • Double-click to toggle • Drag to pan • Scroll to zoom.
+              Complete an unlock to unfurl everything behind it. Click <strong>+N</strong> on any keystone to peek ahead • Double-click to unlock • Scroll to zoom • Drag to pan.
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {/* Frontier vs Full Tree Mode */}
+            <div className="flex items-center gap-1 rounded-md border border-surface-700 bg-surface-950 p-0.5 text-xs">
+              <button
+                type="button"
+                onClick={applyFrontierFocus}
+                className={`flex items-center gap-1 rounded px-2.5 py-1 ${
+                  collapsedIds.size > 0
+                    ? 'bg-primary-500 font-semibold text-surface-950'
+                    : 'text-surface-300 hover:text-surface-100'
+                }`}
+                title="Collapse deep locked branches so your immediate next unlocks stand out"
+              >
+                <Focus className="h-3.5 w-3.5" />
+                Frontier
+              </button>
+              <button
+                type="button"
+                onClick={expandAll}
+                className={`flex items-center gap-1 rounded px-2.5 py-1 ${
+                  collapsedIds.size === 0
+                    ? 'bg-primary-500 font-semibold text-surface-950'
+                    : 'text-surface-300 hover:text-surface-100'
+                }`}
+                title="Expand all 80+ unlocks across the full Spawn-to-Endgame tree"
+              >
+                <Layers className="h-3.5 w-3.5" />
+                Full Tree
+              </button>
+            </div>
+
             {/* Kind Filter */}
             <div className="flex rounded-md border border-surface-700 bg-surface-950 p-0.5 text-xs">
               {(
@@ -451,8 +620,8 @@ export function JourneyMapView() {
                   onClick={() => setKindFilter(k.id)}
                   className={`rounded px-2 py-1 ${
                     kindFilter === k.id
-                      ? 'bg-primary-500 font-semibold text-surface-950'
-                      : 'text-surface-300 hover:text-surface-100'
+                      ? 'bg-surface-700 font-semibold text-surface-50'
+                      : 'text-surface-400 hover:text-surface-200'
                   }`}
                 >
                   {k.label}
@@ -464,7 +633,7 @@ export function JourneyMapView() {
             <div className="flex items-center gap-1 rounded-md border border-surface-700 bg-surface-950 p-0.5 text-xs">
               <button
                 type="button"
-                onClick={() => setZoom((z) => Math.max(0.28, Number((z - 0.1).toFixed(2))))}
+                onClick={() => setZoom((z) => Math.max(0.22, Number((z - 0.1).toFixed(2))))}
                 className="rounded p-1 text-surface-300 hover:bg-surface-800"
                 title="Zoom out"
               >
@@ -483,18 +652,18 @@ export function JourneyMapView() {
               </button>
               <button
                 type="button"
-                onClick={fitAll}
+                onClick={fitTree}
                 className="flex items-center gap-1 rounded px-1.5 py-1 text-[11px] text-surface-300 hover:bg-surface-800 hover:text-primary-200"
-                title="Fit entire 7-Era map"
+                title="Fit entire visible tree"
               >
                 <Scan className="h-3.5 w-3.5" />
                 Fit
               </button>
               <button
                 type="button"
-                onClick={resetView}
+                onClick={() => centerOnRoot(layout, 0.68)}
                 className="rounded p-1 text-surface-300 hover:bg-surface-800"
-                title="Reset pan & zoom"
+                title="Reset pan & zoom to Lumbridge Root"
               >
                 <Maximize2 className="h-3.5 w-3.5" />
               </button>
@@ -502,20 +671,30 @@ export function JourneyMapView() {
           </div>
         </div>
 
-        {/* 7-Era Quick Jump Bar */}
+        {/* Branch Quick-Jump Pills */}
         <div className="mt-3 flex flex-wrap items-center gap-1.5">
           <span className="mr-1 text-[11px] font-semibold text-surface-400 uppercase">
-            Jump to Era:
+            Branches:
           </span>
-          {JOURNEY_ERAS.map((era, idx) => (
+          <button
+            type="button"
+            onClick={() => centerOnNode('lumbridge-spawn', 0.74)}
+            className="rounded-md border border-surface-700 bg-surface-950/80 px-2 py-1 text-[11px] text-primary-200 hover:border-primary-400"
+          >
+            Lumbridge Root
+          </button>
+          {UPGRADE_BRANCHES.map((branch) => (
             <button
-              key={era.id}
+              key={branch.id}
               type="button"
-              onClick={() => jumpToEra(era.id)}
-              className="rounded-md border border-surface-700/90 bg-surface-950/75 px-2 py-1 text-[11px] text-surface-200 transition hover:border-primary-400 hover:text-primary-200"
+              onClick={() => centerOnNode(branch.rootNodeId, 0.76)}
+              className="flex items-center gap-1.5 rounded-md border border-surface-700/90 bg-surface-950/75 px-2 py-1 text-[11px] text-surface-200 transition hover:border-primary-400 hover:text-primary-200"
             >
-              <span className="mr-1 text-primary-400/80">{idx}.</span>
-              {era.shortLabel}
+              <span
+                className="h-2 w-2 rounded-full"
+                style={{ backgroundColor: branch.accent }}
+              />
+              {branch.label}
             </button>
           ))}
         </div>
@@ -533,17 +712,20 @@ export function JourneyMapView() {
         {/* Legend */}
         <div className="mt-2.5 flex flex-wrap items-center gap-4 text-[11px] text-surface-300">
           <span className="flex items-center gap-1.5">
-            <span className="h-2.5 w-2.5 rounded-full bg-success-500" /> Completed
+            <span className="h-2.5 w-2.5 rounded-full bg-success-500" /> Unlocked
           </span>
           <span className="flex items-center gap-1.5">
             <span className="h-2.5 w-2.5 rounded-full bg-warning-400" /> In Progress
           </span>
           <span className="flex items-center gap-1.5">
             <span className="h-2.5 w-2.5 rounded-full bg-primary-400 ring-2 ring-primary-400/40" />{' '}
-            Ready Now
+            Ready to Unlock
           </span>
           <span className="flex items-center gap-1.5">
-            <span className="h-2.5 w-2.5 rounded-full bg-surface-600" /> Locked / Upcoming
+            <span className="h-2.5 w-2.5 rounded-full bg-surface-600" /> Locked Behind Parent / Stats
+          </span>
+          <span className="flex items-center gap-1 text-primary-300/90">
+            <GitFork className="h-3 w-3" /> Keystone Hub (fans into multiple unlocks)
           </span>
           {selectedId && (
             <button
@@ -551,15 +733,14 @@ export function JourneyMapView() {
               onClick={() => setSelectedId(null)}
               className="ml-auto text-primary-300 underline-offset-2 hover:underline"
             >
-              Clear path highlight
+              Clear selection
             </button>
           )}
         </div>
       </section>
 
-      {/* Main Split: Spacious Interactive Diagram Canvas + Node Inspector */}
+      {/* Main Split: Branching Upgrade Tree Canvas + Inspector */}
       <div className="grid gap-4 xl:grid-cols-12">
-        {/* Interactive Pan/Zoom Canvas */}
         <div
           ref={viewportRef}
           onMouseDown={handleMouseDown}
@@ -579,44 +760,22 @@ export function JourneyMapView() {
         >
           <div
             style={{
-              width: CANVAS_W,
-              height: CANVAS_H,
+              width: layout.width,
+              height: layout.height,
               transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
               transformOrigin: '0 0',
             }}
             className="relative"
           >
-            {/* 7 Era Background Zones */}
-            {JOURNEY_ERAS.map((era, idx) => (
-              <div
-                key={era.id}
-                style={{
-                  left: era.xStart,
-                  top: 14,
-                  width: era.xEnd - era.xStart,
-                  height: CANVAS_H - 28,
-                }}
-                className={`pointer-events-none absolute rounded-2xl border ${
-                  idx % 2 === 0
-                    ? 'border-surface-800/70 bg-surface-950/30'
-                    : 'border-surface-800/40 bg-surface-900/15'
-                }`}
-              >
-                <div className="px-4 py-2.5 font-display text-xs font-bold tracking-wider text-primary-400/90 uppercase">
-                  {era.label}
-                </div>
-              </div>
-            ))}
-
-            {/* SVG Dependency Connectors */}
+            {/* Clean Organic Branching Tree Curves */}
             <svg
-              width={CANVAS_W}
-              height={CANVAS_H}
+              width={layout.width}
+              height={layout.height}
               className="pointer-events-none absolute inset-0"
             >
               <defs>
                 <marker
-                  id="arrow-gold"
+                  id="tree-arrow-gold"
                   viewBox="0 0 10 10"
                   refX="8"
                   refY="5"
@@ -627,7 +786,7 @@ export function JourneyMapView() {
                   <path d="M 0 1 L 10 5 L 0 9 z" fill="#f0c654" />
                 </marker>
                 <marker
-                  id="arrow-green"
+                  id="tree-arrow-green"
                   viewBox="0 0 10 10"
                   refX="8"
                   refY="5"
@@ -638,7 +797,7 @@ export function JourneyMapView() {
                   <path d="M 0 1 L 10 5 L 0 9 z" fill="#45ca76" />
                 </marker>
                 <marker
-                  id="arrow-muted"
+                  id="tree-arrow-muted"
                   viewBox="0 0 10 10"
                   refX="8"
                   refY="5"
@@ -646,25 +805,22 @@ export function JourneyMapView() {
                   markerHeight="5"
                   orient="auto-start-reverse"
                 >
-                  <path d="M 0 1 L 10 5 L 0 9 z" fill="#6e5c48" />
+                  <path d="M 0 1 L 10 5 L 0 9 z" fill="#6b5a47" />
                 </marker>
               </defs>
 
-              {JOURNEY_EDGES.map((edge) => {
+              {/* Primary Tree Branches (Parent -> Child fan-out) */}
+              {layout.edges.map((edge) => {
                 const from = resolvedMap.get(edge.from);
                 const to = resolvedMap.get(edge.to);
                 if (!from || !to) return null;
 
-                const x1 = from.x + NODE_W;
-                const y1 = from.y + NODE_H / 2;
-                const x2 = to.x;
-                const y2 = to.y + NODE_H / 2;
-                const horizSpan = Math.abs(x2 - x1);
-                const vertSpan = Math.abs(y2 - y1);
-                const cp = Math.max(55, horizSpan * 0.44);
-                // Add gentle vertical arch for long cross-track jumps so lines flow cleanly
-                const midLift = horizSpan > 420 && vertSpan < 40 ? -36 : 0;
-                const path = `M ${x1} ${y1} C ${x1 + cp} ${y1 + midLift}, ${x2 - cp} ${y2 + midLift}, ${x2} ${y2}`;
+                const x1 = from.pos.x + layout.nodeW;
+                const y1 = from.pos.y + layout.nodeH / 2;
+                const x2 = to.pos.x;
+                const y2 = to.pos.y + layout.nodeH / 2;
+                const midX = x1 + (x2 - x1) * 0.5;
+                const path = `M ${x1} ${y1} C ${midX} ${y1}, ${midX} ${y2}, ${x2} ${y2}`;
 
                 const isHighlighted =
                   focusId !== null &&
@@ -676,32 +832,31 @@ export function JourneyMapView() {
                       (descendants.has(edge.from) || edge.from === focusId)));
 
                 const bothDone = from.state === 'completed' && to.state === 'completed';
-                const nextStepEdge =
+                const frontierEdge =
                   from.state === 'completed' &&
-                  (to.state === 'ready' || to.state === 'in_progress');
+                  (to.state === 'unlockable' || to.state === 'in_progress');
 
-                // Calmer default edges so the diagram feels spacious and uncluttered
-                let stroke = '#5a4b3b';
-                let marker = 'url(#arrow-muted)';
-                let strokeWidth = 1.4;
-                let opacity = focusId ? 0.08 : 0.28;
+                let stroke = '#5a4c3d';
+                let marker = 'url(#tree-arrow-muted)';
+                let strokeWidth = 1.75;
+                let opacity = focusId ? 0.1 : 0.45;
 
                 if (bothDone) {
                   stroke = '#22b058';
-                  marker = 'url(#arrow-green)';
-                  strokeWidth = 1.8;
-                  opacity = focusId ? (isHighlighted ? 0.95 : 0.1) : 0.5;
-                } else if (nextStepEdge) {
+                  marker = 'url(#tree-arrow-green)';
+                  strokeWidth = 2.4;
+                  opacity = focusId ? (isHighlighted ? 1 : 0.14) : 0.85;
+                } else if (frontierEdge) {
                   stroke = '#e5b134';
-                  marker = 'url(#arrow-gold)';
-                  strokeWidth = 2.1;
-                  opacity = focusId ? (isHighlighted ? 1 : 0.14) : 0.72;
+                  marker = 'url(#tree-arrow-gold)';
+                  strokeWidth = 2.4;
+                  opacity = focusId ? (isHighlighted ? 1 : 0.18) : 0.92;
                 }
 
                 if (isHighlighted) {
                   stroke = bothDone ? '#45ca76' : '#f0c654';
-                  marker = bothDone ? 'url(#arrow-green)' : 'url(#arrow-gold)';
-                  strokeWidth = 2.8;
+                  marker = bothDone ? 'url(#tree-arrow-green)' : 'url(#tree-arrow-gold)';
+                  strokeWidth = 3;
                   opacity = 1;
                 }
 
@@ -713,81 +868,164 @@ export function JourneyMapView() {
                     stroke={stroke}
                     strokeWidth={strokeWidth}
                     strokeOpacity={opacity}
-                    strokeDasharray={isHighlighted && !bothDone ? '7 4' : undefined}
                     markerEnd={marker}
                   />
                 );
               })}
+
+              {/* Cross-branch secondary prerequisites (ONLY drawn when focused to keep tree clutter-free!) */}
+              {focusId &&
+                (TREE_NODE_BY_ID.get(focusId)?.crossLinks ?? []).map((srcId) => {
+                  const from = resolvedMap.get(srcId);
+                  const to = resolvedMap.get(focusId);
+                  if (!from || !to) return null;
+                  const x1 = from.pos.x + layout.nodeW;
+                  const y1 = from.pos.y + layout.nodeH / 2;
+                  const x2 = to.pos.x;
+                  const y2 = to.pos.y + layout.nodeH / 2;
+                  const cp = Math.max(80, Math.abs(x2 - x1) * 0.4);
+                  const path = `M ${x1} ${y1} C ${x1 + cp} ${y1}, ${x2 - cp} ${y2}, ${x2} ${y2}`;
+                  return (
+                    <path
+                      key={`cross:${srcId}->${focusId}`}
+                      d={path}
+                      fill="none"
+                      stroke={from.state === 'completed' ? '#45ca76' : '#f0c654'}
+                      strokeWidth={2}
+                      strokeOpacity={0.85}
+                      strokeDasharray="6 5"
+                      markerEnd={
+                        from.state === 'completed'
+                          ? 'url(#tree-arrow-green)'
+                          : 'url(#tree-arrow-gold)'
+                      }
+                    />
+                  );
+                })}
             </svg>
 
-            {/* Interactive Milestone Nodes */}
+            {/* Upgrade Tree Nodes */}
             {resolvedList.map((meta) => {
-              const isSelected = selectedId === meta.node.id;
-              const isPinned = profile.pinnedGoalId === meta.node.refId;
-              const matchesFilter = kindFilter === 'all' || meta.node.kind === kindFilter;
-              const inPath = !focusId || activeNodes.has(meta.node.id);
-              const dimmed = !matchesFilter || !inPath;
+              const { pos, node } = meta;
+              const isSelected = selectedId === node.id;
+              const isPinned = profile.pinnedGoalId === node.refId;
+              const isCollapsed = collapsedIds.has(node.id);
+              const matchesFilter = kindFilter === 'all' || node.kind === kindFilter;
+              const inLineage = !focusId || activeNodes.has(node.id);
+              const dimmed = !matchesFilter || !inLineage;
+              const branchColor = BRANCH_ACCENT.get(node.branch) ?? '#d49b24';
 
               const stateClasses =
                 meta.state === 'completed'
-                  ? 'border-success-500/80 bg-success-950/80 text-success-100'
+                  ? 'border-success-500/85 bg-success-950/85 text-success-50'
                   : meta.state === 'in_progress'
-                    ? 'border-warning-400 bg-warning-950/80 text-warning-100 shadow-[0_0_18px_rgba(245,158,11,0.3)]'
-                    : meta.state === 'ready'
-                      ? 'border-primary-400 bg-surface-900 text-primary-100 shadow-[0_0_20px_rgba(229,177,52,0.3)]'
+                    ? 'border-warning-400 bg-warning-950/85 text-warning-50 shadow-[0_0_20px_rgba(245,158,11,0.32)]'
+                    : meta.state === 'unlockable'
+                      ? 'border-primary-400 bg-surface-900 text-primary-50 shadow-[0_0_22px_rgba(229,177,52,0.34)]'
                       : meta.state === 'almost_ready'
                         ? 'border-warning-700/75 bg-surface-900/95 text-surface-100'
-                        : 'border-surface-700/80 bg-surface-950/90 text-surface-300';
+                        : 'border-surface-700/75 bg-surface-950/90 text-surface-400';
 
               return (
-                <button
-                  key={meta.node.id}
-                  type="button"
-                  onMouseEnter={() => setHoveredId(meta.node.id)}
-                  onMouseLeave={() => setHoveredId((prev) => (prev === meta.node.id ? null : prev))}
-                  onClick={() => setSelectedId((prev) => (prev === meta.node.id ? null : meta.node.id))}
-                  onDoubleClick={() => handleToggleNodeCompletion(meta)}
+                <div
+                  key={node.id}
                   style={{
-                    left: meta.x,
-                    top: meta.y,
-                    width: NODE_W,
-                    height: NODE_H,
+                    left: pos.x,
+                    top: pos.y,
+                    width: layout.nodeW,
+                    height: layout.nodeH,
                   }}
-                  className={`absolute flex flex-col justify-between rounded-xl border px-3 py-2 text-left transition duration-150 hover:z-20 hover:scale-[1.04] ${stateClasses} ${
-                    isSelected
-                      ? 'z-20 ring-2 ring-primary-300 ring-offset-2 ring-offset-surface-950'
-                      : 'z-10'
+                  className={`absolute transition duration-150 ${
+                    isSelected ? 'z-30' : 'z-10 hover:z-20'
                   } ${dimmed ? 'opacity-25' : 'opacity-100'}`}
                 >
-                  <div className="flex items-center justify-between gap-1">
-                    <span className="flex items-center gap-1 text-[10px] font-semibold tracking-wide uppercase opacity-85">
-                      <KindIcon kind={meta.node.kind} />
-                      {meta.node.kind}
-                    </span>
-                    <span className="flex items-center gap-1">
-                      {isPinned && <Pin className="h-3 w-3 text-primary-300" />}
-                      {meta.state === 'completed' && (
-                        <CheckCircle2 className="h-3.5 w-3.5 text-success-400" />
-                      )}
-                      {meta.state === 'in_progress' && (
-                        <Clock className="h-3.5 w-3.5 text-warning-300" />
-                      )}
-                      {meta.state === 'ready' && (
-                        <Sparkles className="h-3.5 w-3.5 text-primary-300" />
-                      )}
-                    </span>
-                  </div>
+                  <button
+                    type="button"
+                    onMouseEnter={() => setHoveredId(node.id)}
+                    onMouseLeave={() => setHoveredId((prev) => (prev === node.id ? null : prev))}
+                    onClick={() => setSelectedId((prev) => (prev === node.id ? null : node.id))}
+                    onDoubleClick={() => handleToggleNodeCompletion(meta)}
+                    className={`relative flex h-full w-full flex-col justify-between overflow-hidden rounded-xl border px-3 py-2 text-left transition hover:scale-[1.03] ${stateClasses} ${
+                      pos.isKeystone ? 'border-2' : ''
+                    } ${
+                      isSelected
+                        ? 'ring-2 ring-primary-300 ring-offset-2 ring-offset-surface-950'
+                        : ''
+                    }`}
+                  >
+                    {/* Branch color strip on left edge */}
+                    <span
+                      className="absolute inset-y-0 left-0 w-1"
+                      style={{ backgroundColor: branchColor }}
+                    />
 
-                  <div className="truncate font-display text-xs font-bold leading-tight">
-                    {meta.node.shortLabel}
-                  </div>
-                </button>
+                    <div className="flex items-center justify-between gap-1 pl-1">
+                      <span className="flex items-center gap-1 text-[10px] font-semibold tracking-wide uppercase opacity-85">
+                        <KindIcon kind={node.kind} />
+                        {node.unlockTag ?? node.kind}
+                      </span>
+                      <span className="flex items-center gap-1">
+                        {isPinned && <Pin className="h-3 w-3 text-primary-300" />}
+                        {meta.state === 'completed' && (
+                          <CheckCircle2 className="h-3.5 w-3.5 text-success-400" />
+                        )}
+                        {meta.state === 'in_progress' && (
+                          <Clock className="h-3.5 w-3.5 text-warning-300" />
+                        )}
+                        {meta.state === 'unlockable' && (
+                          <Sparkles className="h-3.5 w-3.5 text-primary-300" />
+                        )}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-1 pl-1">
+                      <span className="truncate font-display text-xs font-bold leading-tight">
+                        {node.shortLabel}
+                      </span>
+                      {pos.directChildCount >= 2 && (
+                        <span className="shrink-0 rounded bg-surface-950/75 px-1.5 py-0.5 text-[9px] font-bold text-primary-300">
+                          +{pos.directChildCount}
+                        </span>
+                      )}
+                    </div>
+                  </button>
+
+                  {/* Collapse / Expand Stub on right edge for any parent node */}
+                  {pos.directChildCount > 0 && node.parentId !== null && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        toggleCollapse(node.id);
+                      }}
+                      title={
+                        isCollapsed
+                          ? `Expand ${pos.totalDescendantCount} unlocks behind ${node.shortLabel}`
+                          : `Collapse branch behind ${node.shortLabel}`
+                      }
+                      className={`absolute top-1/2 -right-3.5 z-30 flex h-6 min-w-6 -translate-y-1/2 items-center justify-center rounded-full border px-1 text-[10px] font-bold shadow-md transition ${
+                        isCollapsed
+                          ? 'border-primary-400 bg-primary-500 text-surface-950 hover:scale-110'
+                          : 'border-surface-600 bg-surface-900 text-surface-300 hover:border-primary-400 hover:text-primary-200'
+                      }`}
+                    >
+                      {isCollapsed ? (
+                        <span className="flex items-center gap-0.5">
+                          <Plus className="h-2.5 w-2.5" />
+                          {pos.totalDescendantCount}
+                        </span>
+                      ) : (
+                        <Minus className="h-3 w-3" />
+                      )}
+                    </button>
+                  )}
+                </div>
               );
             })}
           </div>
         </div>
 
-        {/* Right Node Inspector Panel */}
+        {/* Right Upgrade Inspector Panel */}
         <aside className="osrs-panel-gold flex flex-col justify-between rounded-xl p-4 xl:col-span-3">
           {selectedMeta ? (
             <div className="space-y-4">
@@ -799,18 +1037,25 @@ export function JourneyMapView() {
                         ? 'preset-tonal-success'
                         : selectedMeta.state === 'in_progress'
                           ? 'preset-filled-warning-500'
-                          : selectedMeta.state === 'ready'
+                          : selectedMeta.state === 'unlockable'
                             ? 'preset-filled-primary-500'
                             : selectedMeta.state === 'almost_ready'
                               ? 'preset-tonal-warning'
                               : 'preset-tonal-error'
                     }`}
                   >
-                    {selectedMeta.state.replace('_', ' ')}
+                    {selectedMeta.state === 'unlockable'
+                      ? 'Ready to Unlock'
+                      : selectedMeta.state.replace('_', ' ')}
                   </span>
                   <span className="badge preset-tonal-surface text-[10px] uppercase">
-                    {selectedMeta.node.kind} • {selectedMeta.node.era}
+                    {selectedMeta.node.kind}
                   </span>
+                  {selectedMeta.pos.totalDescendantCount > 0 && (
+                    <span className="badge preset-tonal-primary text-[10px] font-bold">
+                      Unlocks {selectedMeta.pos.totalDescendantCount} down-tree
+                    </span>
+                  )}
                   {typeof selectedMeta.kc === 'number' && selectedMeta.kc > 0 && (
                     <span className="badge preset-tonal-tertiary text-[10px] font-bold">
                       {selectedMeta.kc} KC
@@ -840,7 +1085,7 @@ export function JourneyMapView() {
                   selectedMeta.missingDiaries.length > 0) && (
                   <div className="space-y-1.5">
                     <div className="text-[11px] font-semibold text-surface-300 uppercase">
-                      Missing Requirements
+                      Requirements Needed
                     </div>
                     <div className="flex flex-wrap gap-1 text-[11px]">
                       {selectedMeta.missingSkills.slice(0, 8).map((ms) => (
@@ -867,52 +1112,72 @@ export function JourneyMapView() {
                   </div>
                 )}
 
-              {/* Upstream Prerequisites & Downstream Unlocks */}
+              {/* What Unlocked This & What This Unlocks */}
               <div className="space-y-3">
-                {directParents.length > 0 && (
+                {selectedMeta.node.parentId && (
                   <div>
                     <div className="mb-1 text-[11px] font-semibold text-surface-400 uppercase">
-                      Leads From ({directParents.length})
+                      Unlocked By
                     </div>
-                    <div className="flex flex-wrap gap-1.5">
-                      {directParents.map((p) => (
+                    {(() => {
+                      const p = TREE_NODE_BY_ID.get(selectedMeta.node.parentId!);
+                      if (!p) return null;
+                      const pDone = completedSet.has(p.id);
+                      return (
                         <button
-                          key={p.node.id}
                           type="button"
-                          onClick={() => setSelectedId(p.node.id)}
+                          onClick={() => {
+                            setSelectedId(p.id);
+                            centerOnNode(p.id);
+                          }}
                           className={`badge cursor-pointer text-[11px] ${
-                            p.state === 'completed'
+                            pDone
                               ? 'preset-tonal-success'
                               : 'preset-tonal-surface hover:preset-tonal-primary'
                           }`}
                         >
-                          {p.node.shortLabel}
+                          {p.shortLabel}
                         </button>
-                      ))}
-                    </div>
+                      );
+                    })()}
                   </div>
                 )}
 
-                {directChildren.length > 0 && (
+                {selectedChildren.length > 0 && (
                   <div>
-                    <div className="mb-1 text-[11px] font-semibold text-surface-400 uppercase">
-                      Unlocks Next ({directChildren.length})
+                    <div className="mb-1 flex items-center justify-between">
+                      <span className="text-[11px] font-semibold text-surface-400 uppercase">
+                        Directly Unlocks ({selectedChildren.length})
+                      </span>
+                      {collapsedIds.has(selectedMeta.node.id) && (
+                        <button
+                          type="button"
+                          onClick={() => toggleCollapse(selectedMeta.node.id)}
+                          className="text-[11px] font-semibold text-primary-300 hover:underline"
+                        >
+                          Expand branch
+                        </button>
+                      )}
                     </div>
                     <div className="flex flex-wrap gap-1.5">
-                      {directChildren.map((c) => (
+                      {selectedChildren.map(({ node: c, completed }) => (
                         <button
-                          key={c.node.id}
+                          key={c.id}
                           type="button"
-                          onClick={() => setSelectedId(c.node.id)}
-                          className={`badge cursor-pointer text-[11px] ${
-                            c.state === 'completed'
+                          onClick={() => {
+                            if (collapsedIds.has(selectedMeta.node.id)) {
+                              toggleCollapse(selectedMeta.node.id);
+                            }
+                            setSelectedId(c.id);
+                          }}
+                          className={`badge cursor-pointer gap-0.5 text-[11px] ${
+                            completed
                               ? 'preset-tonal-success'
-                              : c.state === 'ready'
-                                ? 'preset-tonal-primary'
-                                : 'preset-tonal-surface hover:preset-tonal-primary'
+                              : 'preset-tonal-primary hover:preset-filled-primary-500'
                           }`}
                         >
-                          → {c.node.shortLabel}
+                          <ChevronRight className="h-3 w-3" />
+                          {c.shortLabel}
                         </button>
                       ))}
                     </div>
@@ -921,95 +1186,88 @@ export function JourneyMapView() {
               </div>
 
               {/* Quick Actions */}
-              <div className="flex flex-wrap gap-2 border-t border-surface-700/80 pt-3">
-                <button
-                  type="button"
-                  onClick={() => handleToggleNodeCompletion(selectedMeta)}
-                  className={`btn btn-sm flex-1 gap-1.5 text-xs font-semibold ${
-                    selectedMeta.state === 'completed'
-                      ? 'preset-tonal-surface'
-                      : 'preset-filled-success-500'
-                  }`}
-                >
-                  <CheckCircle2 className="h-3.5 w-3.5" />
-                  {selectedMeta.state === 'completed'
-                    ? selectedMeta.node.kind === 'quest'
-                      ? 'Cycle'
-                      : 'Undo'
-                    : 'Complete'}
-                </button>
-
-                {selectedMeta.canPin && (
+              {selectedMeta.node.parentId !== null && (
+                <div className="flex flex-wrap gap-2 border-t border-surface-700/80 pt-3">
                   <button
                     type="button"
-                    onClick={() =>
-                      setPinnedGoal(
-                        profile.pinnedGoalId === selectedMeta.node.refId
-                          ? undefined
-                          : selectedMeta.node.refId,
-                      )
-                    }
-                    className={`btn btn-sm gap-1 text-xs ${
-                      profile.pinnedGoalId === selectedMeta.node.refId
-                        ? 'preset-filled-primary-500'
-                        : 'preset-tonal-surface'
+                    onClick={() => handleToggleNodeCompletion(selectedMeta)}
+                    className={`btn btn-sm flex-1 gap-1.5 text-xs font-semibold ${
+                      selectedMeta.state === 'completed'
+                        ? 'preset-tonal-surface'
+                        : 'preset-filled-success-500'
                     }`}
                   >
-                    <Pin className="h-3.5 w-3.5" />
-                    {profile.pinnedGoalId === selectedMeta.node.refId ? 'Pinned' : 'Pin'}
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                    {selectedMeta.state === 'completed'
+                      ? selectedMeta.node.kind === 'quest'
+                        ? 'Cycle'
+                        : 'Undo'
+                      : 'Unlock'}
                   </button>
-                )}
 
-                <a
-                  href={selectedMeta.wikiUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="btn btn-sm preset-tonal-primary gap-1 text-xs"
-                >
-                  Wiki <ExternalLink className="h-3 w-3" />
-                </a>
-              </div>
+                  {selectedMeta.canPin && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPinnedGoal(
+                          profile.pinnedGoalId === selectedMeta.node.refId
+                            ? undefined
+                            : selectedMeta.node.refId,
+                        )
+                      }
+                      className={`btn btn-sm gap-1 text-xs ${
+                        profile.pinnedGoalId === selectedMeta.node.refId
+                          ? 'preset-filled-primary-500'
+                          : 'preset-tonal-surface'
+                      }`}
+                    >
+                      <Pin className="h-3.5 w-3.5" />
+                      {profile.pinnedGoalId === selectedMeta.node.refId ? 'Pinned' : 'Pin'}
+                    </button>
+                  )}
+
+                  <a
+                    href={selectedMeta.wikiUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="btn btn-sm preset-tonal-primary gap-1 text-xs"
+                  >
+                    Wiki <ExternalLink className="h-3 w-3" />
+                  </a>
+                </div>
+              )}
             </div>
           ) : (
             <div className="flex h-full flex-col items-center justify-center py-10 text-center text-xs text-surface-400">
-              <Sparkles className="mb-2 h-7 w-7 text-primary-400" />
+              <GitFork className="mb-2 h-7 w-7 text-primary-400" />
               <p className="font-display text-sm font-bold text-surface-200">
-                Explore Your Gielinor Journey
+                Your OSRS Upgrade Tree
               </p>
               <p className="mt-1.5 max-w-xs leading-relaxed">
-                Hover over any node to preview its full prerequisite & unlock chain, or click a node to inspect advice, missing stats, and Wiki guides.
+                Every keystone node unlocks a cluster of new quests, gear, and bosses. Click any node to inspect what it opens up, or click <strong>+N</strong> stubs to expand deeper branches.
               </p>
             </div>
           )}
 
-          {/* Quick Jump to Suggested Ready Node */}
+          {/* Quick Jump to Frontier Unlocks */}
           <div className="mt-4 border-t border-surface-800 pt-3">
             <div className="mb-1.5 text-[10px] font-semibold tracking-wider text-surface-400 uppercase">
-              Ready Right Now on Your Map
+              Ready to Unlock Next ({frontierNodes.length})
             </div>
             <div className="flex flex-wrap gap-1.5">
-              {resolvedList
-                .filter((m) => m.state === 'ready' || m.state === 'in_progress')
-                .slice(0, 8)
-                .map((m) => (
-                  <button
-                    key={m.node.id}
-                    type="button"
-                    onClick={() => {
-                      setSelectedId(m.node.id);
-                      const target = NODE_BY_ID.get(m.node.id);
-                      if (target) {
-                        setPan({
-                          x: Math.min(18, -target.x * zoom + 160),
-                          y: Math.min(18, -target.y * zoom + 220),
-                        });
-                      }
-                    }}
-                    className="badge preset-tonal-primary cursor-pointer text-[11px] hover:preset-filled-primary-500"
-                  >
-                    {m.node.shortLabel}
-                  </button>
-                ))}
+              {frontierNodes.slice(0, 8).map((m) => (
+                <button
+                  key={m.node.id}
+                  type="button"
+                  onClick={() => {
+                    setSelectedId(m.node.id);
+                    centerOnNode(m.node.id);
+                  }}
+                  className="badge preset-tonal-primary cursor-pointer text-[11px] hover:preset-filled-primary-500"
+                >
+                  {m.node.shortLabel}
+                </button>
+              ))}
             </div>
           </div>
         </aside>

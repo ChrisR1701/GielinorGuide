@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { BOSSES } from '../bosses';
 import { DAILIES } from '../dailies';
 import { GEAR_ITEMS } from '../gear';
-import { JOURNEY_CANVAS, JOURNEY_EDGES, JOURNEY_NODES } from '../journey';
+import { computeUpgradeTreeLayout, UPGRADE_TREE_NODES } from '../journey';
 import { ACCOUNT_MILESTONES } from '../milestones';
 import { DIARIES, QUESTS } from '../quests';
 import { SKILL_GUIDES } from '../skills';
@@ -94,11 +94,14 @@ describe('OSRS progression dataset integrity', () => {
     for (const q of QUESTS) dfs(q.id);
   });
 
-  it('has a valid, acyclic, non-overlapping 7-Era Journey Map referencing only Wiki-verified items', () => {
+  it('has a valid, single-root, non-overlapping branching Upgrade Tree referencing only Wiki-verified items', () => {
     const nodeIds = new Set<string>();
-    for (const node of JOURNEY_NODES) {
-      expect(nodeIds.has(node.id), `Duplicate journey node "${node.id}"`).toBe(false);
+    let rootCount = 0;
+
+    for (const node of UPGRADE_TREE_NODES) {
+      expect(nodeIds.has(node.id), `Duplicate upgrade tree node "${node.id}"`).toBe(false);
       nodeIds.add(node.id);
+      if (node.parentId === null) rootCount++;
 
       if (node.kind === 'quest') expect(QUEST_IDS.has(node.refId), `Missing quest ${node.refId}`).toBe(true);
       if (node.kind === 'diary') expect(DIARY_IDS.has(node.refId), `Missing diary ${node.refId}`).toBe(true);
@@ -107,37 +110,30 @@ describe('OSRS progression dataset integrity', () => {
       if (node.kind === 'boss') expect(BOSS_IDS.has(node.refId), `Missing boss ${node.refId}`).toBe(true);
     }
 
-    // Ensure no two nodes overlap visually (including 16px breathing margin)
-    const pad = 16;
-    for (let i = 0; i < JOURNEY_NODES.length; i++) {
-      const a = JOURNEY_NODES[i];
-      for (let j = i + 1; j < JOURNEY_NODES.length; j++) {
-        const b = JOURNEY_NODES[j];
-        const overlapsX = a.x < b.x + JOURNEY_CANVAS.nodeW + pad && a.x + JOURNEY_CANVAS.nodeW + pad > b.x;
-        const overlapsY = a.y < b.y + JOURNEY_CANVAS.nodeH + pad && a.y + JOURNEY_CANVAS.nodeH + pad > b.y;
-        expect(overlapsX && overlapsY, `Nodes "${a.id}" and "${b.id}" overlap visually`).toBe(false);
+    expect(rootCount).toBe(1);
+
+    for (const node of UPGRADE_TREE_NODES) {
+      if (node.parentId !== null) {
+        expect(nodeIds.has(node.parentId), `Unknown parentId "${node.parentId}" on "${node.id}"`).toBe(true);
+      }
+      for (const link of node.crossLinks ?? []) {
+        expect(nodeIds.has(link), `Unknown crossLink "${link}" on "${node.id}"`).toBe(true);
       }
     }
 
-    const adj = new Map<string, string[]>();
-    for (const edge of JOURNEY_EDGES) {
-      expect(nodeIds.has(edge.from), `Unknown edge.from "${edge.from}"`).toBe(true);
-      expect(nodeIds.has(edge.to), `Unknown edge.to "${edge.to}"`).toBe(true);
-      const list = adj.get(edge.from) ?? [];
-      list.push(edge.to);
-      adj.set(edge.from, list);
-    }
+    // Verify full expanded layout places every node cleanly with zero overlaps
+    const layout = computeUpgradeTreeLayout(new Set());
+    expect(layout.nodes).toHaveLength(UPGRADE_TREE_NODES.length);
 
-    const visiting = new Set<string>();
-    const visited = new Set<string>();
-    function dfs(id: string) {
-      expect(visiting.has(id), `Circular journey edge at "${id}"`).toBe(false);
-      if (visited.has(id)) return;
-      visiting.add(id);
-      for (const next of adj.get(id) ?? []) dfs(next);
-      visiting.delete(id);
-      visited.add(id);
+    const pad = 12;
+    for (let i = 0; i < layout.nodes.length; i++) {
+      const a = layout.nodes[i];
+      for (let j = i + 1; j < layout.nodes.length; j++) {
+        const b = layout.nodes[j];
+        const overlapsX = a.x < b.x + layout.nodeW + pad && a.x + layout.nodeW + pad > b.x;
+        const overlapsY = a.y < b.y + layout.nodeH + pad && a.y + layout.nodeH + pad > b.y;
+        expect(overlapsX && overlapsY, `Nodes "${a.node.id}" and "${b.node.id}" overlap`).toBe(false);
+      }
     }
-    for (const node of JOURNEY_NODES) dfs(node.id);
   });
 });

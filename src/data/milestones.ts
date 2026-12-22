@@ -2,6 +2,19 @@ import type { AccountMilestone } from '../types/osrs';
 
 export const ACCOUNT_MILESTONES: AccountMilestone[] = [
   {
+    id: 'lumbridge-spawn',
+    title: 'Lumbridge Spawn (Tutorial Island)',
+    wikiTitle: 'Tutorial Island',
+    stage: 'early',
+    impact: 100,
+    summary: 'Fresh off Tutorial Island in Lumbridge Courtyard—the starting root of your entire Gielinor upgrade tree.',
+    whyItMatters: 'From here, every foundational quest, skill unlock, and region branches outward into mid-game power spikes and endgame raids.',
+    mainAdvice: 'Start by grabbing 10k GP at the Stronghold of Security, unlocking Varlamore (Children of the Sun), Sailing (Pandemonium), and rushing Waterfall Quest + 43 Prayer.',
+    ironmanAdvice: 'Unlock Ardougne Cloak 1, Waterfall Quest, Wintertodt/Tempoross, and Fairy Rings early to open the entire map.',
+    requires: {},
+    autoCompleteOnRequirements: true,
+  },
+  {
     id: 'stronghold-of-security',
     title: 'Stronghold of Security (10k GP & Boots)',
     wikiTitle: 'Stronghold of Security',

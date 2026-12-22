@@ -12,7 +12,7 @@ import { ProfileProvider } from './context/ProfileContext';
 type MainTab = 'journey' | 'next' | 'quests' | 'gear' | 'skilling' | 'bossing';
 
 const NAV_TABS: Array<{ id: MainTab; label: string; icon: typeof Compass }> = [
-  { id: 'journey', label: 'Journey Map', icon: GitBranch },
+  { id: 'journey', label: 'Upgrade Tree', icon: GitBranch },
   { id: 'next', label: 'What To Do Next', icon: Compass },
   { id: 'quests', label: 'Quests & Diaries', icon: ScrollText },
   { id: 'gear', label: 'Gear Ladders', icon: Shield },
