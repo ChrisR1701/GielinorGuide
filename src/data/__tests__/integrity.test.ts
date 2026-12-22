@@ -3,9 +3,8 @@ import { BOSSES } from '../bosses';
 import { DAILIES } from '../dailies';
 import { GEAR_ITEMS } from '../gear';
 import {
-  computeFocusedTreeLayout,
+  computeBranchTreeLayout,
   computeUpgradeTreeLayout,
-  computeZoomLodVisibleIds,
   getAncestorTrail,
   UPGRADE_BRANCHES,
   UPGRADE_TREE_NODES,
@@ -144,72 +143,43 @@ describe('OSRS progression dataset integrity', () => {
     }
   });
 
-  it('computes clean, non-overlapping Focus Windows (parent + 1 or 2 levels) and ancestor trails', () => {
+  it('computes clean, non-overlapping per-branch trees covering 100% of non-root unlocks', () => {
     const trail = getAncestorTrail('monkey-madness-ii');
     expect(trail[0].id).toBe('lumbridge-spawn');
     expect(trail[trail.length - 1].id).toBe('monkey-madness-ii');
 
+    const coveredIds = new Set<string>();
     for (const branch of UPGRADE_BRANCHES) {
-      for (const depth of [1, 2, 'all'] as const) {
-        const focused = computeFocusedTreeLayout(branch.rootNodeId, depth);
-        expect(focused.focusRoleById.get(branch.rootNodeId)).toBe('focus');
-        expect(focused.focusRoleById.get('lumbridge-spawn')).toBe('parent');
+      const layout = computeBranchTreeLayout(branch.id, new Set());
+      expect(layout.nodes.length).toBeGreaterThanOrEqual(10);
+      expect(layout.nodes.some((p) => p.node.id === branch.rootNodeId)).toBe(true);
 
-        // Unrelated branch roots must be excluded from the focused layout
-        for (const other of UPGRADE_BRANCHES) {
-          if (other.id !== branch.id) {
-            expect(focused.focusRoleById.has(other.rootNodeId)).toBe(false);
-          }
-        }
+      for (const p of layout.nodes) {
+        expect(p.node.branch).toBe(branch.id);
+        expect(coveredIds.has(p.node.id), `Duplicate node "${p.node.id}" across branches`).toBe(false);
+        coveredIds.add(p.node.id);
+      }
 
-        // Depth 1 must show strictly fewer or equal nodes than Depth 2
-        if (depth === 1) {
-          const d2 = computeFocusedTreeLayout(branch.rootNodeId, 2);
-          expect(focused.nodes.length).toBeLessThanOrEqual(d2.nodes.length);
-        }
-
-        // Zero pairwise overlaps inside the focused window
-        const pad = 10;
-        for (let i = 0; i < focused.nodes.length; i++) {
-          const a = focused.nodes[i];
-          for (let j = i + 1; j < focused.nodes.length; j++) {
-            const b = focused.nodes[j];
-            const ox = a.x < b.x + focused.nodeW + pad && a.x + focused.nodeW + pad > b.x;
-            const oy = a.y < b.y + focused.nodeH + pad && a.y + focused.nodeH + pad > b.y;
-            expect(
-              ox && oy,
-              `Focused(${branch.rootNodeId}, ${depth}): "${a.node.id}" overlaps "${b.node.id}"`,
-            ).toBe(false);
-          }
+      // Zero pairwise overlaps inside each branch layout
+      const pad = 12;
+      for (let i = 0; i < layout.nodes.length; i++) {
+        const a = layout.nodes[i];
+        for (let j = i + 1; j < layout.nodes.length; j++) {
+          const b = layout.nodes[j];
+          const ox = a.x < b.x + layout.nodeW + pad && a.x + layout.nodeW + pad > b.x;
+          const oy = a.y < b.y + layout.nodeH + pad && a.y + layout.nodeH + pad > b.y;
+          expect(
+            ox && oy,
+            `Branch "${branch.id}": "${a.node.id}" overlaps "${b.node.id}"`,
+          ).toBe(false);
         }
       }
     }
-  });
 
-  it('declutters Overview by Zoom Level-of-Detail while preserving a connected tree', () => {
-    const full = computeUpgradeTreeLayout(new Set());
-    const completed = new Set(['lumbridge-spawn', 'waterfall-quest']);
-    const frontier = new Set(['tree-gnome-village', 'priest-in-peril']);
-
-    const macroVisible = computeZoomLodVisibleIds(full, 0.32, completed, frontier);
-    const midVisible = computeZoomLodVisibleIds(full, 0.58, completed, frontier);
-    const detailVisible = computeZoomLodVisibleIds(full, 0.85, completed, frontier);
-
-    expect(macroVisible.size).toBeLessThan(midVisible.size);
-    expect(midVisible.size).toBeLessThan(detailVisible.size);
-    expect(detailVisible.size).toBe(full.nodes.length);
-
-    // Every visible node (except root) must also have its parent visible (no floating orphans)
-    const parentById = new Map(UPGRADE_TREE_NODES.map((n) => [n.id, n.parentId]));
-    for (const set of [macroVisible, midVisible]) {
-      expect(set.has('lumbridge-spawn')).toBe(true);
-      for (const id of set) {
-        const p = parentById.get(id);
-        if (p) {
-          expect(set.has(p), `Orphaned node "${id}" missing parent "${p}"`).toBe(true);
-        }
-      }
-    }
+    // All non-root nodes across the entire progression dataset are represented across the 6 branches
+    const totalNonRoot = UPGRADE_TREE_NODES.filter((n) => n.parentId !== null).length;
+    expect(coveredIds.size).toBe(totalNonRoot);
   });
 });
+
 

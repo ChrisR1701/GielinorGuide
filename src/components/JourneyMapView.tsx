@@ -8,13 +8,14 @@ import {
 import { Progress } from '@skeletonlabs/skeleton-react';
 import {
   ArrowLeft,
+  ArrowRight,
   Award,
   CheckCircle2,
   ChevronRight,
   Clock,
+  Compass,
   Crown,
   ExternalLink,
-  Eye,
   Focus,
   GitFork,
   Layers,
@@ -34,18 +35,13 @@ import { useProfile } from '../context/ProfileContext';
 import { BOSSES } from '../data/bosses';
 import { GEAR_ITEMS } from '../data/gear';
 import {
-  computeFocusedTreeLayout,
-  computeUpgradeTreeLayout,
-  computeZoomLodVisibleIds,
-  getAncestorTrail,
-  getZoomLodTier,
+  computeBranchTreeLayout,
   UPGRADE_BRANCHES,
   UPGRADE_TREE_NODES,
-  type FocusDepth,
-  type FocusedTreeLayout,
+  type BranchTreeLayout,
   type JourneyNodeKind,
   type PositionedTreeNode,
-  type UpgradeTreeLayout,
+  type UpgradeBranchId,
   type UpgradeTreeNodeDef,
 } from '../data/journey';
 import { ACCOUNT_MILESTONES } from '../data/milestones';
@@ -54,17 +50,23 @@ import { evaluateRequirements, isMilestoneCompleted } from '../lib/recommender';
 import { getWikiUrl } from '../lib/wiki';
 import type { AccountProfile, MissingSkill } from '../types/osrs';
 
+type ActiveBranchView = 'overview' | Exclude<UpgradeBranchId, 'root'>;
+
 const QUEST_BY_ID = new Map(QUESTS.map((q) => [q.id, q]));
 const DIARY_BY_ID = new Map(DIARIES.map((d) => [d.id, d]));
 const GEAR_BY_ID = new Map(GEAR_ITEMS.map((g) => [g.id, g]));
 const BOSS_BY_ID = new Map(BOSSES.map((b) => [b.id, b]));
 const MILESTONE_BY_ID = new Map(ACCOUNT_MILESTONES.map((m) => [m.id, m]));
 const TREE_NODE_BY_ID = new Map(UPGRADE_TREE_NODES.map((n) => [n.id, n]));
-const BRANCH_ACCENT = new Map(UPGRADE_BRANCHES.map((b) => [b.id, b.accent]));
-const CHILDREN_COUNT_BY_ID = new Map<string, number>();
+const BRANCH_ACCENT = new Map<UpgradeBranchId, string>(
+  UPGRADE_BRANCHES.map((b) => [b.id, b.accent]),
+);
+const CHILDREN_BY_ID = new Map<string, UpgradeTreeNodeDef[]>();
 for (const n of UPGRADE_TREE_NODES) {
   if (n.parentId) {
-    CHILDREN_COUNT_BY_ID.set(n.parentId, (CHILDREN_COUNT_BY_ID.get(n.parentId) ?? 0) + 1);
+    const list = CHILDREN_BY_ID.get(n.parentId) ?? [];
+    list.push(n);
+    CHILDREN_BY_ID.set(n.parentId, list);
   }
 }
 
@@ -240,37 +242,22 @@ function resolveTreeNodeMeta(
   };
 }
 
-/**
- * Computes smart initial collapsed nodes for "Frontier Focus":
- * keeps completed nodes + their immediate unlockable frontier expanded,
- * while folding deep locked subtrees so the tree feels crisp and progressive.
- */
 function computeFrontierCollapsedIds(profile: AccountProfile): Set<string> {
   const completedSet = new Set(
     UPGRADE_TREE_NODES.filter((n) => isNodeCompleted(n, profile)).map((n) => n.id),
   );
-  const childrenMap = new Map<string, UpgradeTreeNodeDef[]>();
-  for (const n of UPGRADE_TREE_NODES) {
-    if (n.parentId) {
-      const list = childrenMap.get(n.parentId) ?? [];
-      list.push(n);
-      childrenMap.set(n.parentId, list);
-    }
-  }
-
   const collapsed = new Set<string>();
+  const hasCompletedDescendant = (id: string): boolean => {
+    for (const k of CHILDREN_BY_ID.get(id) ?? []) {
+      if (completedSet.has(k.id) || hasCompletedDescendant(k.id)) return true;
+    }
+    return false;
+  };
+
   for (const n of UPGRADE_TREE_NODES) {
-    if (n.parentId === null) continue;
-    const kids = childrenMap.get(n.id) ?? [];
+    if (n.parentId === null || n.parentId === 'lumbridge-spawn') continue;
+    const kids = CHILDREN_BY_ID.get(n.id) ?? [];
     if (kids.length === 0) continue;
-    // Collapse any non-completed node that has children (its descendants are still locked behind it),
-    // UNLESS one of its descendants is already completed (e.g., player skipped ahead via GE/WikiSync)
-    const hasCompletedDescendant = (id: string): boolean => {
-      for (const k of childrenMap.get(id) ?? []) {
-        if (completedSet.has(k.id) || hasCompletedDescendant(k.id)) return true;
-      }
-      return false;
-    };
     if (!completedSet.has(n.id) && !hasCompletedDescendant(n.id)) {
       collapsed.add(n.id);
     }
@@ -290,7 +277,6 @@ function getLineageSets(focusId: string | null): {
 
   activeNodes.add(focusId);
 
-  // Walk up parent chain to root
   let curr = TREE_NODE_BY_ID.get(focusId)?.parentId ?? null;
   while (curr) {
     ancestors.add(curr);
@@ -298,21 +284,19 @@ function getLineageSets(focusId: string | null): {
     curr = TREE_NODE_BY_ID.get(curr)?.parentId ?? null;
   }
 
-  // Also include direct crossLinks in active set
   for (const cross of TREE_NODE_BY_ID.get(focusId)?.crossLinks ?? []) {
     ancestors.add(cross);
     activeNodes.add(cross);
   }
 
-  // Walk down all descendants
   const queue = [focusId];
   while (queue.length > 0) {
     const id = queue.shift()!;
-    for (const n of UPGRADE_TREE_NODES) {
-      if (n.parentId === id && !descendants.has(n.id)) {
-        descendants.add(n.id);
-        activeNodes.add(n.id);
-        queue.push(n.id);
+    for (const child of CHILDREN_BY_ID.get(id) ?? []) {
+      if (!descendants.has(child.id)) {
+        descendants.add(child.id);
+        activeNodes.add(child.id);
+        queue.push(child.id);
       }
     }
   }
@@ -339,19 +323,16 @@ export function JourneyMapView() {
     setPinnedGoal,
   } = useProfile();
 
-  const [collapsedIds, setCollapsedIds] = useState<Set<string>>(() =>
-    computeFrontierCollapsedIds(profile),
-  );
-  const [focusRootId, setFocusRootId] = useState<string | null>(null);
-  const [focusDepth, setFocusDepth] = useState<FocusDepth>(2);
+  const [activeBranch, setActiveBranch] = useState<ActiveBranchView>('overview');
+  const [collapsedIds, setCollapsedIds] = useState<Set<string>>(() => new Set());
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [kindFilter, setKindFilter] = useState<'all' | JourneyNodeKind>('all');
-  const [zoomLodEnabled, setZoomLodEnabled] = useState(true);
-  const [zoom, setZoom] = useState(0.68);
-  const [pan, setPan] = useState({ x: 24, y: 20 });
+  const [zoom, setZoom] = useState(0.88);
+  const [pan, setPan] = useState({ x: 32, y: 24 });
   const [isDragging, setIsDragging] = useState(false);
   const dragStartRef = useRef<{ x: number; y: number; panX: number; panY: number } | null>(null);
+  const dragMovedRef = useRef(false);
   const viewportRef = useRef<HTMLDivElement | null>(null);
 
   const zoomRef = useRef(zoom);
@@ -359,9 +340,10 @@ export function JourneyMapView() {
   zoomRef.current = zoom;
   panRef.current = pan;
 
+  // Non-passive cursor-centered scroll-wheel zoom when inside a Branch Tree
   useEffect(() => {
     const el = viewportRef.current;
-    if (!el) return;
+    if (!el || activeBranch === 'overview') return;
 
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
@@ -371,257 +353,217 @@ export function JourneyMapView() {
 
       const oldZoom = zoomRef.current;
       const oldPan = panRef.current;
-      const factor = e.deltaY < 0 ? 1.1 : 0.9;
-      const nextZoom = Math.max(0.22, Math.min(1.5, Number((oldZoom * factor).toFixed(3))));
+      const factor = e.deltaY < 0 ? 1.09 : 0.91;
+      const nextZoom = Math.max(0.42, Math.min(1.45, Number((oldZoom * factor).toFixed(3))));
       if (nextZoom === oldZoom) return;
 
       const scaleRatio = nextZoom / oldZoom;
-      const nextPan = {
+      setZoom(nextZoom);
+      setPan({
         x: cursorX - (cursorX - oldPan.x) * scaleRatio,
         y: cursorY - (cursorY - oldPan.y) * scaleRatio,
-      };
-
-      setZoom(nextZoom);
-      setPan(nextPan);
+      });
     };
 
     el.addEventListener('wheel', onWheel, { passive: false });
     return () => el.removeEventListener('wheel', onWheel);
-  }, []);
+  }, [activeBranch]);
 
-  // Press Escape to exit Focus Mode back to Overview
+  // Press Escape to clear selection cleanly (stays in current branch)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && (focusRootId !== null || selectedId !== null)) {
-        setFocusRootId(null);
+      if (e.key === 'Escape' && selectedId !== null) {
         setSelectedId(null);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [focusRootId, selectedId]);
+  }, [selectedId]);
 
   const completedSet = useMemo(
     () => new Set(UPGRADE_TREE_NODES.filter((n) => isNodeCompleted(n, profile)).map((n) => n.id)),
     [profile],
   );
 
-  // Global unlockable/in-progress frontier across the full tree (used for HUD & LOD priority)
-  const globalFrontierNodes = useMemo(() => {
-    const dummyPos = (node: UpgradeTreeNodeDef): PositionedTreeNode => ({
-      node,
-      x: 0,
-      y: 0,
-      cx: 0,
-      cy: 0,
-      angle: 0,
-      depth: 0,
-      directChildCount: CHILDREN_COUNT_BY_ID.get(node.id) ?? 0,
-      totalDescendantCount: 0,
-      isKeystone: (CHILDREN_COUNT_BY_ID.get(node.id) ?? 0) >= 2 || node.parentId === null,
-    });
-    return UPGRADE_TREE_NODES.filter((n) => n.parentId !== null)
-      .map((n) => resolveTreeNodeMeta(dummyPos(n), profile, completedSet))
-      .filter((m) => m.state === 'unlockable' || m.state === 'in_progress');
-  }, [profile, completedSet]);
-
-  const frontierIdSet = useMemo(
-    () => new Set(globalFrontierNodes.map((m) => m.node.id)),
-    [globalFrontierNodes],
-  );
-
-  const overviewLayout = useMemo(() => computeUpgradeTreeLayout(collapsedIds), [collapsedIds]);
-  const focusedLayout: FocusedTreeLayout | null = useMemo(
-    () => (focusRootId ? computeFocusedTreeLayout(focusRootId, focusDepth) : null),
-    [focusRootId, focusDepth],
-  );
-  const layout: UpgradeTreeLayout = focusedLayout ?? overviewLayout;
-  const isFocusMode = focusedLayout !== null;
-
-  const resolvedMap = useMemo(() => {
+  // Global node metadata map (used for branch summaries, Overview cards, and Inspector)
+  const globalMetaById = useMemo(() => {
     const map = new Map<string, ResolvedTreeNodeMeta>();
-    for (const pos of layout.nodes) {
-      map.set(pos.node.id, resolveTreeNodeMeta(pos, profile, completedSet));
+    for (const node of UPGRADE_TREE_NODES) {
+      const kids = CHILDREN_BY_ID.get(node.id) ?? [];
+      const dummyPos: PositionedTreeNode = {
+        node,
+        x: 0,
+        y: 0,
+        cx: 0,
+        cy: 0,
+        angle: 0,
+        depth: 0,
+        directChildCount: kids.length,
+        totalDescendantCount: 0,
+        isKeystone: kids.length >= 2 || node.parentId === null,
+      };
+      map.set(node.id, resolveTreeNodeMeta(dummyPos, profile, completedSet));
     }
     return map;
-  }, [layout.nodes, profile, completedSet]);
+  }, [profile, completedSet]);
 
-  const resolvedList = useMemo(() => Array.from(resolvedMap.values()), [resolvedMap]);
+  const globalFrontierNodes = useMemo(
+    () =>
+      Array.from(globalMetaById.values()).filter(
+        (m) => m.node.parentId !== null && (m.state === 'unlockable' || m.state === 'in_progress'),
+      ),
+    [globalMetaById],
+  );
 
-  // Semantic Zoom Level-of-Detail (only active in Overview mode when enabled)
-  const zoomLodTier = getZoomLodTier(zoom);
-  const lodVisibleIds = useMemo(() => {
-    if (isFocusMode || !zoomLodEnabled) {
-      return new Set(layout.nodes.map((p) => p.node.id));
-    }
-    return computeZoomLodVisibleIds(layout, zoom, completedSet, frontierIdSet);
-  }, [isFocusMode, zoomLodEnabled, layout, zoom, completedSet, frontierIdSet]);
+  // Per-branch progress stats for top switcher pills + 6-Hub Overview cards
+  const branchStats = useMemo(() => {
+    return UPGRADE_BRANCHES.map((branch) => {
+      const nodes = UPGRADE_TREE_NODES.filter((n) => n.branch === branch.id);
+      const completed = nodes.filter((n) => completedSet.has(n.id)).length;
+      const ready = nodes
+        .map((n) => globalMetaById.get(n.id)!)
+        .filter((m) => m.state === 'unlockable' || m.state === 'in_progress');
+      const pct = Math.round((completed / Math.max(1, nodes.length)) * 100);
+      return {
+        branch,
+        total: nodes.length,
+        completed,
+        pct,
+        ready,
+      };
+    });
+  }, [completedSet, globalMetaById]);
 
-  // Final visible set (hides LOD-culled tags in Overview & non-matching kindFilter tags)
-  const visibleNodeIds = useMemo(() => {
-    const set = new Set<string>();
-    for (const meta of resolvedList) {
-      if (!lodVisibleIds.has(meta.node.id)) continue;
-      if (kindFilter !== 'all' && meta.node.kind !== kindFilter) continue;
-      set.add(meta.node.id);
-    }
-    return set;
-  }, [resolvedList, lodVisibleIds, kindFilter]);
-
-  const lodHiddenCount = isFocusMode ? 0 : Math.max(0, layout.nodes.length - lodVisibleIds.size);
-
-  // Global stats across entire tree
   const totalNonRoot = UPGRADE_TREE_NODES.length - 1;
   const totalCompleted = UPGRADE_TREE_NODES.filter(
     (n) => n.parentId !== null && completedSet.has(n.id),
   ).length;
   const completionPct = Math.round((totalCompleted / totalNonRoot) * 100);
 
-  // Hover emphasis (light accent on hovered lineage without obscuring the active cluster)
-  const { ancestors, descendants, activeNodes } = useMemo(
-    () => getLineageSets(hoveredId),
-    [hoveredId],
+  // Active branch layout (null when on Overview)
+  const branchLayout: BranchTreeLayout | null = useMemo(() => {
+    if (activeBranch === 'overview') return null;
+    return computeBranchTreeLayout(activeBranch, collapsedIds);
+  }, [activeBranch, collapsedIds]);
+
+  const branchResolvedMap = useMemo(() => {
+    const map = new Map<string, ResolvedTreeNodeMeta>();
+    if (!branchLayout) return map;
+    for (const pos of branchLayout.nodes) {
+      map.set(pos.node.id, resolveTreeNodeMeta(pos, profile, completedSet));
+    }
+    return map;
+  }, [branchLayout, profile, completedSet]);
+
+  const branchResolvedList = useMemo(
+    () => Array.from(branchResolvedMap.values()),
+    [branchResolvedMap],
   );
 
-  const selectedMeta = selectedId ? resolvedMap.get(selectedId) ?? null : null;
+  const highlightId = selectedId ?? hoveredId;
+  const { ancestors, descendants, activeNodes } = useMemo(
+    () => getLineageSets(highlightId),
+    [highlightId],
+  );
+
+  const selectedMeta = useMemo(() => {
+    if (!selectedId) return null;
+    return branchResolvedMap.get(selectedId) ?? globalMetaById.get(selectedId) ?? null;
+  }, [selectedId, branchResolvedMap, globalMetaById]);
 
   const selectedChildren = useMemo(() => {
     if (!selectedId) return [];
-    return UPGRADE_TREE_NODES.filter((n) => n.parentId === selectedId).map((child) => ({
+    return (CHILDREN_BY_ID.get(selectedId) ?? []).map((child) => ({
       node: child,
       completed: completedSet.has(child.id),
-      visible: visibleNodeIds.has(child.id),
     }));
-  }, [selectedId, completedSet, visibleNodeIds]);
+  }, [selectedId, completedSet]);
 
-  const focusTrail = useMemo(
-    () => (focusRootId ? getAncestorTrail(focusRootId) : []),
-    [focusRootId],
-  );
-
-  const activeBranchId = useMemo(() => {
-    if (!focusRootId) return null;
-    return TREE_NODE_BY_ID.get(focusRootId)?.branch ?? null;
-  }, [focusRootId]);
-
-  const fitLayoutToViewport = (
-    targetLayout: UpgradeTreeLayout,
-    options?: {
-      minZoom?: number;
-      maxZoom?: number;
-      pad?: number;
-      targetZoom?: number;
-      topHudOffset?: number;
-    },
-  ) => {
+  const fitBranchToViewport = (targetLayout: BranchTreeLayout, targetZoom?: number) => {
     const el = viewportRef.current;
     if (!el) return;
     const rect = el.getBoundingClientRect();
-    const pad = options?.pad ?? 56;
-    const topHud = options?.topHudOffset ?? 0;
-    const usableH = Math.max(200, rect.height - pad - topHud);
-    const usableW = Math.max(200, rect.width - pad);
-    let z = options?.targetZoom;
+    const padX = 48;
+    const padY = 56;
+    let z = targetZoom;
     if (z === undefined) {
-      const fitX = usableW / targetLayout.width;
-      const fitY = usableH / targetLayout.height;
-      const minZ = options?.minZoom ?? 0.24;
-      const maxZ = options?.maxZoom ?? 0.96;
-      z = Math.max(minZ, Math.min(maxZ, Number(Math.min(fitX, fitY).toFixed(3))));
+      const fitX = (rect.width - padX) / targetLayout.width;
+      const fitY = (rect.height - padY) / targetLayout.height;
+      z = Math.max(0.46, Math.min(0.98, Number(Math.min(fitX, fitY).toFixed(3))));
     }
-    const midX = options?.targetZoom !== undefined ? targetLayout.centerX : targetLayout.width / 2;
-    const midY = options?.targetZoom !== undefined ? targetLayout.centerY : targetLayout.height / 2;
     setZoom(z);
     setPan({
-      x: rect.width * 0.5 - midX * z,
-      y: topHud + (rect.height - topHud) * 0.5 - midY * z,
+      x: Math.round(rect.width * 0.5 - (targetLayout.width / 2) * z),
+      y: Math.round(rect.height * 0.5 - (targetLayout.height / 2) * z),
     });
   };
 
-  // Auto-frame cleanly whenever switching between Overview <-> Focus Mode or changing focus target/depth
-  const lastFrameKeyRef = useRef<string | null>(null);
+  // Fit ONLY when entering a new branch (never when clicking tags inside the branch!)
+  const lastFittedBranchRef = useRef<string | null>(null);
   useEffect(() => {
-    const key = `${focusRootId ?? 'overview'}:${focusDepth}`;
-    if (lastFrameKeyRef.current === key) return;
-    lastFrameKeyRef.current = key;
-    if (focusedLayout) {
-      fitLayoutToViewport(focusedLayout, {
-        minZoom: 0.45,
-        maxZoom: 1.0,
-        pad: 48,
-        topHudOffset: 54,
-      });
-    } else {
-      fitLayoutToViewport(overviewLayout, {
-        minZoom: 0.24,
-        maxZoom: 0.76,
-        pad: 48,
-        topHudOffset: 10,
+    if (activeBranch === 'overview') {
+      lastFittedBranchRef.current = null;
+      return;
+    }
+    if (!branchLayout || lastFittedBranchRef.current === activeBranch) return;
+    lastFittedBranchRef.current = activeBranch;
+    fitBranchToViewport(branchLayout);
+  }, [activeBranch, branchLayout]);
+
+  const openBranch = (
+    branchId: Exclude<UpgradeBranchId, 'root'>,
+    selectNodeId?: string,
+  ) => {
+    setActiveBranch(branchId);
+    setSelectedId(selectNodeId ?? null);
+    setHoveredId(null);
+
+    // Ensure selected node's ancestors aren't collapsed
+    if (selectNodeId) {
+      setCollapsedIds((prev) => {
+        let next: Set<string> | null = null;
+        let curr = TREE_NODE_BY_ID.get(selectNodeId)?.parentId ?? null;
+        while (curr) {
+          if (prev.has(curr)) {
+            if (!next) next = new Set(prev);
+            next.delete(curr);
+          }
+          curr = TREE_NODE_BY_ID.get(curr)?.parentId ?? null;
+        }
+        return next ?? prev;
       });
     }
-  }, [focusRootId, focusDepth, focusedLayout, overviewLayout]);
-
-  const exitFocusMode = () => {
-    setFocusRootId(null);
-    setSelectedId(null);
   };
 
-  /**
-   * Smart tag-click behavior:
-   * - Clicking a hub node focuses on it (showing direct parent + 1-2 levels of unlocks & hiding unrelated branches).
-   * - Clicking the Parent tag in Focus Mode steps the Focus Window up one level.
-   * - Clicking a leaf tag already inside the active Focus Window inspects it without collapsing its local cluster.
-   * - Clicking a leaf tag from Overview focuses its parent so you see the leaf in clean local context.
-   */
-  const handleSelectTag = (nodeId: string, opts?: { forceFocus?: boolean }) => {
+  const jumpToNode = (nodeId: string) => {
     const node = TREE_NODE_BY_ID.get(nodeId);
     if (!node) return;
-    const hasChildren = (CHILDREN_COUNT_BY_ID.get(nodeId) ?? 0) > 0;
-
-    if (opts?.forceFocus) {
-      setFocusRootId(nodeId);
+    if (node.branch === 'root') {
+      setActiveBranch('overview');
       setSelectedId(nodeId);
       return;
     }
-
-    if (focusedLayout) {
-      const role = focusedLayout.focusRoleById.get(nodeId);
-      if (role === 'parent') {
-        setFocusRootId(nodeId);
-        setSelectedId(nodeId);
-        return;
-      }
-      if (nodeId === focusRootId) {
-        setSelectedId(nodeId);
-        return;
-      }
-      if (hasChildren) {
-        setFocusRootId(nodeId);
-        setSelectedId(nodeId);
-        return;
-      }
-      // Leaf inside current Focus Window: keep the cluster steady while inspecting this leaf
-      if (role) {
-        setSelectedId(nodeId);
-        return;
-      }
-      // Leaf outside current Focus Window (e.g. clicked from Ready to Unlock Next)
-      setFocusRootId(node.parentId ?? nodeId);
-      setSelectedId(nodeId);
+    if (activeBranch !== node.branch) {
+      openBranch(node.branch, nodeId);
       return;
     }
-
-    // Overview Mode -> enter clean Focus Window
-    if (hasChildren) {
-      setFocusRootId(nodeId);
-      setSelectedId(nodeId);
-    } else {
-      setFocusRootId(node.parentId ?? nodeId);
-      setSelectedId(nodeId);
-    }
+    // Already in this branch: ensure ancestors are unfolded and select cleanly without teleporting
+    setCollapsedIds((prev) => {
+      let next: Set<string> | null = null;
+      let curr = node.parentId;
+      while (curr) {
+        if (prev.has(curr)) {
+          if (!next) next = new Set(prev);
+          next.delete(curr);
+        }
+        curr = TREE_NODE_BY_ID.get(curr)?.parentId ?? null;
+      }
+      return next ?? prev;
+    });
+    setSelectedId(nodeId);
   };
 
-  const toggleOverviewCollapse = (nodeId: string) => {
+  const toggleCollapse = (nodeId: string) => {
     setCollapsedIds((prev) => {
       const next = new Set(prev);
       if (next.has(nodeId)) next.delete(nodeId);
@@ -630,39 +572,21 @@ export function JourneyMapView() {
     });
   };
 
-  const applyFrontierFocus = () => {
+  const applyFrontierFolding = () => {
     const nextCollapsed = computeFrontierCollapsedIds(profile);
     setCollapsedIds(nextCollapsed);
-    setFocusRootId(null);
-    setSelectedId(null);
-    const nextLayout = computeUpgradeTreeLayout(nextCollapsed);
-    fitLayoutToViewport(nextLayout, { minZoom: 0.24, maxZoom: 0.76, pad: 48, topHudOffset: 10 });
+    if (activeBranch !== 'overview') {
+      const nextLayout = computeBranchTreeLayout(activeBranch, nextCollapsed);
+      fitBranchToViewport(nextLayout);
+    }
   };
 
-  const expandAll = () => {
+  const expandFullBranch = () => {
     const empty = new Set<string>();
     setCollapsedIds(empty);
-    setFocusRootId(null);
-    setSelectedId(null);
-    const nextLayout = computeUpgradeTreeLayout(empty);
-    fitLayoutToViewport(nextLayout, { minZoom: 0.22, maxZoom: 0.72, pad: 48, topHudOffset: 10 });
-  };
-
-  const fitTree = () => {
-    if (focusedLayout) {
-      fitLayoutToViewport(focusedLayout, {
-        minZoom: 0.45,
-        maxZoom: 1.0,
-        pad: 48,
-        topHudOffset: 54,
-      });
-    } else {
-      fitLayoutToViewport(overviewLayout, {
-        minZoom: 0.22,
-        maxZoom: 0.76,
-        pad: 48,
-        topHudOffset: 10,
-      });
+    if (activeBranch !== 'overview') {
+      const nextLayout = computeBranchTreeLayout(activeBranch, empty);
+      fitBranchToViewport(nextLayout);
     }
   };
 
@@ -684,7 +608,6 @@ export function JourneyMapView() {
       setBossKc(b.womMetric, currentKc > 0 ? 0 : 1);
     }
 
-    // Automatically unfurl the newly unlocked children in Overview when completing a node
     if (!wasComplete && meta.pos.directChildCount > 0) {
       setCollapsedIds((prev) => {
         if (!prev.has(meta.node.id)) return prev;
@@ -696,8 +619,10 @@ export function JourneyMapView() {
   };
 
   const handleMouseDown = (e: ReactMouseEvent<HTMLDivElement>) => {
+    if (activeBranch === 'overview') return;
     if ((e.target as HTMLElement).closest('button, a')) return;
     setIsDragging(true);
+    dragMovedRef.current = false;
     dragStartRef.current = { x: e.clientX, y: e.clientY, panX: pan.x, panY: pan.y };
   };
 
@@ -705,52 +630,32 @@ export function JourneyMapView() {
     if (!isDragging || !dragStartRef.current) return;
     const dx = e.clientX - dragStartRef.current.x;
     const dy = e.clientY - dragStartRef.current.y;
+    if (Math.abs(dx) > 4 || Math.abs(dy) > 4) dragMovedRef.current = true;
     setPan({ x: dragStartRef.current.panX + dx, y: dragStartRef.current.panY + dy });
   };
 
   const handleMouseUp = () => {
+    if (isDragging && !dragMovedRef.current) {
+      // Plain click on empty canvas clears active selection without shifting pan/zoom
+      setSelectedId(null);
+    }
     setIsDragging(false);
     dragStartRef.current = null;
   };
 
-  // Count how many direct children of each visible node are currently hidden (by collapse or Zoom LOD)
-  const hiddenDescendantCountById = useMemo(() => {
-    const map = new Map<string, number>();
-    if (focusedLayout) {
-      for (const [id, count] of focusedLayout.truncatedCountById.entries()) {
-        map.set(id, count);
-      }
-      return map;
-    }
+  const hasCollapsedInActiveBranch = useMemo(() => {
+    if (activeBranch === 'overview') return false;
+    return UPGRADE_TREE_NODES.some(
+      (n) => n.branch === activeBranch && collapsedIds.has(n.id),
+    );
+  }, [activeBranch, collapsedIds]);
 
-    const visibleChildrenByParent = new Map<string, number>();
-    for (const edge of layout.edges) {
-      if (visibleNodeIds.has(edge.to)) {
-        visibleChildrenByParent.set(edge.from, (visibleChildrenByParent.get(edge.from) ?? 0) + 1);
-      }
-    }
-
-    for (const pos of layout.nodes) {
-      if (!visibleNodeIds.has(pos.node.id)) continue;
-      if (pos.directChildCount === 0) continue;
-      const shownKids = visibleChildrenByParent.get(pos.node.id) ?? 0;
-      if (collapsedIds.has(pos.node.id) || shownKids < pos.directChildCount) {
-        map.set(pos.node.id, Math.max(pos.directChildCount - shownKids, pos.totalDescendantCount));
-      }
-    }
-    return map;
-  }, [focusedLayout, layout, visibleNodeIds, collapsedIds]);
-
-  const lodTierLabel =
-    zoomLodTier === 'macro'
-      ? 'Branch Hubs'
-      : zoomLodTier === 'mid'
-        ? 'Frontier & Hubs'
-        : 'All Levels';
+  const leftOverviewBranches = branchStats.slice(0, 3);
+  const rightOverviewBranches = branchStats.slice(3, 6);
 
   return (
     <div className="space-y-4">
-      {/* Top Controls Bar */}
+      {/* Top Controls & Branch Switcher */}
       <section className="osrs-panel rounded-xl p-4">
         <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
           <div className="space-y-1">
@@ -766,143 +671,144 @@ export function JourneyMapView() {
               </span>
             </div>
             <p className="text-xs text-surface-400">
-              Click any tag or branch to isolate its <strong>Parent + 1–2 unlock levels</strong>. Scroll to zoom (deeper layers fade in as you zoom closer) • Double-click to unlock • <kbd className="rounded border border-surface-700 bg-surface-900 px-1 py-0.5 text-[10px]">Esc</kbd> for all branches.
+              {activeBranch === 'overview'
+                ? 'Choose any of the 6 progression branches below to explore its clean upgrade tree at full readable scale.'
+                : 'Click any tag to inspect its requirements and highlight its unlock path • Double-click to unlock • Scroll to zoom • Drag to pan.'}
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            {/* Frontier vs Full Tree Overview Mode */}
-            <div className="flex items-center gap-1 rounded-md border border-surface-700 bg-surface-950 p-0.5 text-xs">
-              <button
-                type="button"
-                onClick={applyFrontierFocus}
-                className={`flex items-center gap-1 rounded px-2.5 py-1 ${
-                  !isFocusMode && collapsedIds.size > 0
-                    ? 'bg-primary-500 font-semibold text-surface-950'
-                    : 'text-surface-300 hover:text-surface-100'
-                }`}
-                title="Overview: collapse deep locked branches so your immediate next unlocks stand out"
-              >
-                <Focus className="h-3.5 w-3.5" />
-                Frontier
-              </button>
-              <button
-                type="button"
-                onClick={expandAll}
-                className={`flex items-center gap-1 rounded px-2.5 py-1 ${
-                  !isFocusMode && collapsedIds.size === 0
-                    ? 'bg-primary-500 font-semibold text-surface-950'
-                    : 'text-surface-300 hover:text-surface-100'
-                }`}
-                title="Overview: expand the full Spawn-to-Endgame constellation"
-              >
-                <Layers className="h-3.5 w-3.5" />
-                Full Tree
-              </button>
-            </div>
-
-            {/* Kind Filter */}
-            <div className="flex rounded-md border border-surface-700 bg-surface-950 p-0.5 text-xs">
-              {(
-                [
-                  { id: 'all', label: 'All' },
-                  { id: 'quest', label: 'Quests' },
-                  { id: 'milestone', label: 'Milestones' },
-                  { id: 'diary', label: 'Diaries' },
-                  { id: 'gear', label: 'Gear' },
-                  { id: 'boss', label: 'Bosses' },
-                ] as const
-              ).map((k) => (
+          {/* Branch-Specific Controls (only shown when inside a Branch Tree) */}
+          {activeBranch !== 'overview' && branchLayout && (
+            <div className="flex flex-wrap items-center gap-2">
+              {/* Full Branch vs Frontier Fold */}
+              <div className="flex items-center gap-1 rounded-md border border-surface-700 bg-surface-950 p-0.5 text-xs">
                 <button
-                  key={k.id}
                   type="button"
-                  onClick={() => setKindFilter(k.id)}
-                  className={`rounded px-2 py-1 ${
-                    kindFilter === k.id
-                      ? 'bg-surface-700 font-semibold text-surface-50'
-                      : 'text-surface-400 hover:text-surface-200'
+                  onClick={expandFullBranch}
+                  className={`flex items-center gap-1 rounded px-2.5 py-1 ${
+                    !hasCollapsedInActiveBranch
+                      ? 'bg-primary-500 font-semibold text-surface-950'
+                      : 'text-surface-300 hover:text-surface-100'
                   }`}
+                  title="Show every unlock in this branch"
                 >
-                  {k.label}
+                  <Layers className="h-3.5 w-3.5" />
+                  Full Branch
                 </button>
-              ))}
-            </div>
+                <button
+                  type="button"
+                  onClick={applyFrontierFolding}
+                  className={`flex items-center gap-1 rounded px-2.5 py-1 ${
+                    hasCollapsedInActiveBranch
+                      ? 'bg-primary-500 font-semibold text-surface-950'
+                      : 'text-surface-300 hover:text-surface-100'
+                  }`}
+                  title="Fold deep locked sub-branches behind +N buds"
+                >
+                  <Focus className="h-3.5 w-3.5" />
+                  Frontier Only
+                </button>
+              </div>
 
-            {/* Zoom Controls */}
-            <div className="flex items-center gap-1 rounded-md border border-surface-700 bg-surface-950 p-0.5 text-xs">
-              <button
-                type="button"
-                onClick={() => setZoom((z) => Math.max(0.22, Number((z - 0.1).toFixed(2))))}
-                className="rounded p-1 text-surface-300 hover:bg-surface-800"
-                title="Zoom out"
-              >
-                <ZoomOut className="h-3.5 w-3.5" />
-              </button>
-              <span className="w-10 text-center font-mono text-[11px] text-surface-200">
-                {Math.round(zoom * 100)}%
-              </span>
-              <button
-                type="button"
-                onClick={() => setZoom((z) => Math.min(1.5, Number((z + 0.1).toFixed(2))))}
-                className="rounded p-1 text-surface-300 hover:bg-surface-800"
-                title="Zoom in"
-              >
-                <ZoomIn className="h-3.5 w-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={fitTree}
-                className="flex items-center gap-1 rounded px-1.5 py-1 text-[11px] text-surface-300 hover:bg-surface-800 hover:text-primary-200"
-                title="Fit current view"
-              >
-                <Scan className="h-3.5 w-3.5" />
-                Fit
-              </button>
-              <button
-                type="button"
-                onClick={() => fitLayoutToViewport(layout, { targetZoom: isFocusMode ? 0.86 : 0.72 })}
-                className="rounded p-1 text-surface-300 hover:bg-surface-800"
-                title="Reset center & readable zoom"
-              >
-                <Maximize2 className="h-3.5 w-3.5" />
-              </button>
+              {/* Kind Filter */}
+              <div className="flex rounded-md border border-surface-700 bg-surface-950 p-0.5 text-xs">
+                {(
+                  [
+                    { id: 'all', label: 'All' },
+                    { id: 'quest', label: 'Quests' },
+                    { id: 'milestone', label: 'Milestones' },
+                    { id: 'diary', label: 'Diaries' },
+                    { id: 'gear', label: 'Gear' },
+                    { id: 'boss', label: 'Bosses' },
+                  ] as const
+                ).map((k) => (
+                  <button
+                    key={k.id}
+                    type="button"
+                    onClick={() => setKindFilter(k.id)}
+                    className={`rounded px-2 py-1 ${
+                      kindFilter === k.id
+                        ? 'bg-surface-700 font-semibold text-surface-50'
+                        : 'text-surface-400 hover:text-surface-200'
+                    }`}
+                  >
+                    {k.label}
+                  </button>
+                ))}
+              </div>
+
+              {/* Zoom Controls */}
+              <div className="flex items-center gap-1 rounded-md border border-surface-700 bg-surface-950 p-0.5 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setZoom((z) => Math.max(0.42, Number((z - 0.1).toFixed(2))))}
+                  className="rounded p-1 text-surface-300 hover:bg-surface-800"
+                  title="Zoom out"
+                >
+                  <ZoomOut className="h-3.5 w-3.5" />
+                </button>
+                <span className="w-10 text-center font-mono text-[11px] text-surface-200">
+                  {Math.round(zoom * 100)}%
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setZoom((z) => Math.min(1.45, Number((z + 0.1).toFixed(2))))}
+                  className="rounded p-1 text-surface-300 hover:bg-surface-800"
+                  title="Zoom in"
+                >
+                  <ZoomIn className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => fitBranchToViewport(branchLayout)}
+                  className="flex items-center gap-1 rounded px-1.5 py-1 text-[11px] text-surface-300 hover:bg-surface-800 hover:text-primary-200"
+                  title="Fit branch to viewport"
+                >
+                  <Scan className="h-3.5 w-3.5" />
+                  Fit
+                </button>
+                <button
+                  type="button"
+                  onClick={() => fitBranchToViewport(branchLayout, 0.92)}
+                  className="rounded p-1 text-surface-300 hover:bg-surface-800"
+                  title="Reset zoom to ~92%"
+                >
+                  <Maximize2 className="h-3.5 w-3.5" />
+                </button>
+              </div>
             </div>
-          </div>
+          )}
         </div>
 
-        {/* Branch Focus Pills */}
+        {/* Branch Tabs Bar */}
         <div className="mt-3 flex flex-wrap items-center gap-1.5">
-          <span className="mr-1 text-[11px] font-semibold text-surface-400 uppercase">
-            Branches:
-          </span>
           <button
             type="button"
-            onClick={exitFocusMode}
-            className={`rounded-md border px-2.5 py-1 text-[11px] font-semibold transition ${
-              !isFocusMode
-                ? 'border-primary-400 bg-primary-500/20 text-primary-200'
-                : 'border-surface-700 bg-surface-950/80 text-surface-300 hover:border-primary-400 hover:text-primary-200'
+            onClick={() => {
+              setActiveBranch('overview');
+              setSelectedId(null);
+              setHoveredId(null);
+            }}
+            className={`flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-semibold transition ${
+              activeBranch === 'overview'
+                ? 'border-primary-400 bg-primary-500 text-surface-950'
+                : 'border-surface-700 bg-surface-950/80 text-surface-200 hover:border-primary-400 hover:text-primary-200'
             }`}
           >
-            All Branches
+            <Compass className="h-3.5 w-3.5" />
+            Overview (6 Hubs)
           </button>
-          {UPGRADE_BRANCHES.map((branch) => {
-            const isActiveBranch = activeBranchId === branch.id;
+
+          {branchStats.map(({ branch, completed, total }) => {
+            const isActive = activeBranch === branch.id;
             return (
               <button
                 key={branch.id}
                 type="button"
-                onClick={() => {
-                  if (focusRootId === branch.rootNodeId) {
-                    exitFocusMode();
-                  } else {
-                    setFocusRootId(branch.rootNodeId);
-                    setSelectedId(branch.rootNodeId);
-                  }
-                }}
-                className={`flex items-center gap-1.5 rounded-md border px-2 py-1 text-[11px] transition ${
-                  isActiveBranch
-                    ? 'border-primary-400 bg-primary-500/20 font-semibold text-primary-100'
+                onClick={() => openBranch(branch.id)}
+                className={`flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs transition ${
+                  isActive
+                    ? 'border-primary-400 bg-primary-500/20 font-semibold text-primary-100 shadow-sm'
                     : 'border-surface-700/90 bg-surface-950/75 text-surface-200 hover:border-primary-400 hover:text-primary-200'
                 }`}
               >
@@ -910,7 +816,10 @@ export function JourneyMapView() {
                   className="h-2 w-2 rounded-full"
                   style={{ backgroundColor: branch.accent }}
                 />
-                {branch.label}
+                <span>{branch.label}</span>
+                <span className="rounded bg-surface-900/90 px-1.5 py-0.5 font-mono text-[10px] text-surface-400">
+                  {completed}/{total}
+                </span>
               </button>
             );
           })}
@@ -944,445 +853,517 @@ export function JourneyMapView() {
           <span className="flex items-center gap-1 text-primary-300/90">
             <GitFork className="h-3 w-3" /> Keystone Hub
           </span>
-          {isFocusMode && (
+          {selectedId && (
             <button
               type="button"
-              onClick={exitFocusMode}
+              onClick={() => setSelectedId(null)}
               className="ml-auto font-semibold text-primary-300 underline-offset-2 hover:underline"
             >
-              Exit focus (All Branches)
+              Clear selection
             </button>
           )}
         </div>
       </section>
 
-      {/* Main Split: Branching Upgrade Tree Canvas + Inspector */}
+      {/* Main Split: 6-Hub Overview OR Dedicated Branch Tree + Inspector */}
       <div className="grid gap-4 xl:grid-cols-12">
-        <div
-          ref={viewportRef}
-          onMouseDown={handleMouseDown}
-          onMouseMove={handleMouseMove}
-          onMouseUp={handleMouseUp}
-          onMouseLeave={() => {
-            handleMouseUp();
-            setHoveredId(null);
-          }}
-          className={`osrs-panel relative h-[680px] overflow-hidden rounded-xl select-none xl:col-span-9 ${
-            isDragging ? 'cursor-grabbing' : 'cursor-grab'
-          }`}
-          style={{
-            backgroundImage: 'radial-gradient(rgba(212, 155, 36, 0.08) 1px, transparent 1px)',
-            backgroundSize: '28px 28px',
-          }}
-        >
-          {/* Floating Focus Window Breadcrumb & Depth Switcher */}
-          {isFocusMode && (
-            <div className="absolute top-3 right-3 left-3 z-40 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-primary-500/40 bg-surface-950/92 px-3 py-2 shadow-xl backdrop-blur-md">
-              <div className="flex flex-wrap items-center gap-1 text-xs">
+        {activeBranch === 'overview' ? (
+          /* ===================== CLEAN 6-HUB CONSTELLATION OVERVIEW ===================== */
+          <div
+            className="osrs-panel relative flex min-h-[640px] flex-col justify-center overflow-hidden rounded-xl p-5 xl:col-span-9"
+            style={{
+              backgroundImage: 'radial-gradient(rgba(212, 155, 36, 0.08) 1px, transparent 1px)',
+              backgroundSize: '28px 28px',
+            }}
+          >
+            {/* Subtle decorative radial SVG curves connecting Lumbridge center to the 6 hubs on desktop */}
+            <svg
+              viewBox="0 0 1000 600"
+              preserveAspectRatio="none"
+              className="pointer-events-none absolute inset-0 hidden h-full w-full lg:block"
+            >
+              <circle cx="500" cy="300" r="145" fill="#d49b24" fillOpacity="0.045" />
+              <ellipse
+                cx="500"
+                cy="300"
+                rx="230"
+                ry="190"
+                fill="none"
+                stroke="#d49b24"
+                strokeOpacity="0.08"
+                strokeWidth="1.5"
+                strokeDasharray="6 10"
+              />
+              {/* Left 3 hub curves */}
+              {[105, 300, 495].map((y, idx) => (
+                <path
+                  key={`left-arc-${idx}`}
+                  d={`M 500 300 C 405 300, 395 ${y}, 315 ${y}`}
+                  fill="none"
+                  stroke={leftOverviewBranches[idx]?.branch.accent ?? '#d49b24'}
+                  strokeOpacity="0.45"
+                  strokeWidth="2.4"
+                  strokeLinecap="round"
+                />
+              ))}
+              {/* Right 3 hub curves */}
+              {[105, 300, 495].map((y, idx) => (
+                <path
+                  key={`right-arc-${idx}`}
+                  d={`M 500 300 C 595 300, 605 ${y}, 685 ${y}`}
+                  fill="none"
+                  stroke={rightOverviewBranches[idx]?.branch.accent ?? '#d49b24'}
+                  strokeOpacity="0.45"
+                  strokeWidth="2.4"
+                  strokeLinecap="round"
+                />
+              ))}
+            </svg>
+
+            <div className="relative z-10 grid items-center gap-5 lg:grid-cols-11">
+              {/* Left 3 Branch Cards */}
+              <div className="space-y-4 lg:col-span-4">
+                {leftOverviewBranches.map(({ branch, completed, total, pct, ready }) => (
+                  <div
+                    key={branch.id}
+                    onClick={() => openBranch(branch.id)}
+                    role="button"
+                    tabIndex={0}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        openBranch(branch.id);
+                      }
+                    }}
+                    className="group cursor-pointer rounded-xl border border-surface-700/90 bg-surface-950/92 p-4 shadow-lg transition hover:-translate-y-0.5 hover:border-primary-400/80 hover:shadow-[0_0_24px_rgba(229,177,52,0.16)]"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <span
+                          className="h-3 w-3 rounded-full shadow-sm"
+                          style={{ backgroundColor: branch.accent }}
+                        />
+                        <h3 className="font-display text-sm font-bold text-surface-50 group-hover:text-primary-200">
+                          {branch.label}
+                        </h3>
+                      </div>
+                      <span className="rounded-full bg-surface-900 px-2 py-0.5 font-mono text-[11px] font-semibold text-surface-300">
+                        {completed}/{total}
+                      </span>
+                    </div>
+
+                    <p className="mt-1.5 text-[11px] leading-relaxed text-surface-400">
+                      {branch.summary}
+                    </p>
+
+                    <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-surface-800">
+                      <div
+                        className="h-full rounded-full transition-all"
+                        style={{
+                          width: `${pct}%`,
+                          backgroundColor: branch.accent,
+                        }}
+                      />
+                    </div>
+
+                    <div className="mt-2.5 flex items-center justify-between gap-2 text-[11px]">
+                      {ready.length > 0 ? (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            openBranch(branch.id, ready[0].node.id);
+                          }}
+                          className="badge preset-tonal-primary max-w-[190px] truncate text-[10px] hover:preset-filled-primary-500"
+                          title={`Jump to ${ready[0].title}`}
+                        >
+                          Next: {ready[0].node.shortLabel}
+                        </button>
+                      ) : (
+                        <span className="text-[10px] text-surface-500">
+                          {completed === total ? 'Branch Complete!' : 'Explore prerequisites'}
+                        </span>
+                      )}
+                      <span className="flex items-center gap-0.5 font-semibold text-primary-300 group-hover:translate-x-0.5 transition">
+                        Open <ArrowRight className="h-3 w-3" />
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              {/* Center Lumbridge Spawn Medallion */}
+              <div className="flex flex-col items-center justify-center lg:col-span-3">
                 <button
                   type="button"
-                  onClick={exitFocusMode}
-                  className="mr-1.5 flex items-center gap-1 rounded-md border border-surface-700 bg-surface-900 px-2 py-1 text-[11px] font-semibold text-primary-200 hover:border-primary-400"
+                  onClick={() => setSelectedId('lumbridge-spawn')}
+                  className="flex h-44 w-44 flex-col items-center justify-center rounded-full border-2 border-primary-300 bg-primary-950/95 p-4 text-center shadow-[0_0_40px_rgba(229,177,52,0.35)] transition hover:scale-[1.03]"
+                >
+                  <Crown className="h-6 w-6 text-primary-300" />
+                  <span className="mt-1 text-[10px] font-bold tracking-widest text-primary-300 uppercase">
+                    Start Here
+                  </span>
+                  <span className="mt-0.5 font-display text-base font-bold text-primary-100">
+                    Lumbridge Spawn
+                  </span>
+                  <span className="mt-2 rounded-full bg-surface-950/80 px-2.5 py-0.5 text-[11px] font-semibold text-success-300">
+                    {completionPct}% Complete
+                  </span>
+                  <span className="mt-1 text-[10px] text-surface-300">
+                    {totalCompleted} of {totalNonRoot} unlocks
+                  </span>
+                </button>
+                <p className="mt-3 max-w-[190px] text-center text-[11px] text-surface-400">
+                  Pick any branch to open its clean, readable upgrade tree.
+                </p>
+              </div>
+
+              {/* Right 3 Branch Cards */}
+              <div className="space-y-4 lg:col-span-4">
+                {rightOverviewBranches.map(({ branch, completed, total, pct, ready }) => (
+                  <div
+                    key={branch.id}
+                    onClick={() => openBranch(branch.id)}
+                    role="button"
+                    tabIndex={0}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        openBranch(branch.id);
+                      }
+                    }}
+                    className="group cursor-pointer rounded-xl border border-surface-700/90 bg-surface-950/92 p-4 shadow-lg transition hover:-translate-y-0.5 hover:border-primary-400/80 hover:shadow-[0_0_24px_rgba(229,177,52,0.16)]"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <span
+                          className="h-3 w-3 rounded-full shadow-sm"
+                          style={{ backgroundColor: branch.accent }}
+                        />
+                        <h3 className="font-display text-sm font-bold text-surface-50 group-hover:text-primary-200">
+                          {branch.label}
+                        </h3>
+                      </div>
+                      <span className="rounded-full bg-surface-900 px-2 py-0.5 font-mono text-[11px] font-semibold text-surface-300">
+                        {completed}/{total}
+                      </span>
+                    </div>
+
+                    <p className="mt-1.5 text-[11px] leading-relaxed text-surface-400">
+                      {branch.summary}
+                    </p>
+
+                    <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-surface-800">
+                      <div
+                        className="h-full rounded-full transition-all"
+                        style={{
+                          width: `${pct}%`,
+                          backgroundColor: branch.accent,
+                        }}
+                      />
+                    </div>
+
+                    <div className="mt-2.5 flex items-center justify-between gap-2 text-[11px]">
+                      {ready.length > 0 ? (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            openBranch(branch.id, ready[0].node.id);
+                          }}
+                          className="badge preset-tonal-primary max-w-[190px] truncate text-[10px] hover:preset-filled-primary-500"
+                          title={`Jump to ${ready[0].title}`}
+                        >
+                          Next: {ready[0].node.shortLabel}
+                        </button>
+                      ) : (
+                        <span className="text-[10px] text-surface-500">
+                          {completed === total ? 'Branch Complete!' : 'Explore prerequisites'}
+                        </span>
+                      )}
+                      <span className="flex items-center gap-0.5 font-semibold text-primary-300 group-hover:translate-x-0.5 transition">
+                        Open <ArrowRight className="h-3 w-3" />
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        ) : (
+          /* ===================== DEDICATED PER-BRANCH ORGANIC TREE ===================== */
+          <div
+            ref={viewportRef}
+            onMouseDown={handleMouseDown}
+            onMouseMove={handleMouseMove}
+            onMouseUp={handleMouseUp}
+            onMouseLeave={() => {
+              setIsDragging(false);
+              dragStartRef.current = null;
+              setHoveredId(null);
+            }}
+            className={`osrs-panel isolate relative h-[640px] overflow-hidden rounded-xl select-none xl:col-span-9 ${
+              isDragging ? 'cursor-grabbing' : 'cursor-grab'
+            }`}
+            style={{
+              backgroundImage: 'radial-gradient(rgba(212, 155, 36, 0.08) 1px, transparent 1px)',
+              backgroundSize: '28px 28px',
+            }}
+          >
+            {/* Compact Top-Left Branch Header Pill */}
+            {branchLayout && (
+              <div className="absolute top-3 left-3 z-30 flex items-center gap-2 rounded-lg border border-surface-700/90 bg-surface-950/90 px-3 py-1.5 text-xs shadow-lg backdrop-blur-md">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveBranch('overview');
+                    setSelectedId(null);
+                  }}
+                  className="flex items-center gap-1 rounded border border-surface-700 bg-surface-900 px-2 py-0.5 text-[11px] font-semibold text-primary-200 hover:border-primary-400"
                 >
                   <ArrowLeft className="h-3 w-3" />
                   All Branches
                 </button>
-                {focusTrail.map((crumb, idx) => {
-                  const isCurrent = crumb.id === focusRootId;
+                <span
+                  className="h-2.5 w-2.5 rounded-full"
+                  style={{ backgroundColor: branchLayout.branch.accent }}
+                />
+                <span className="font-display font-bold text-surface-100">
+                  {branchLayout.branch.label}
+                </span>
+                <span className="text-[11px] text-surface-400">
+                  ({branchLayout.nodes.length} shown)
+                </span>
+              </div>
+            )}
+
+            {branchLayout && (
+              <div
+                style={{
+                  width: branchLayout.width,
+                  height: branchLayout.height,
+                  transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
+                  transformOrigin: '0 0',
+                }}
+                className="relative"
+              >
+                {/* Organic Smooth S-Curves Connecting Parent -> Unlocks */}
+                <svg
+                  width={branchLayout.width}
+                  height={branchLayout.height}
+                  className="pointer-events-none absolute inset-0"
+                >
+                  {branchLayout.edges.map((edge) => {
+                    const from = branchResolvedMap.get(edge.from);
+                    const to = branchResolvedMap.get(edge.to);
+                    if (!from || !to) return null;
+
+                    const x1 = from.pos.x + branchLayout.nodeW;
+                    const y1 = from.pos.cy;
+                    const x2 = to.pos.x;
+                    const y2 = to.pos.cy;
+                    const midX = (x1 + x2) / 2;
+                    const path = `M ${x1} ${y1} C ${midX} ${y1}, ${midX} ${y2}, ${x2} ${y2}`;
+
+                    const isHighlighted =
+                      highlightId !== null &&
+                      activeNodes.has(edge.from) &&
+                      activeNodes.has(edge.to) &&
+                      ((ancestors.has(edge.from) &&
+                        (ancestors.has(edge.to) || edge.to === highlightId)) ||
+                        (descendants.has(edge.to) &&
+                          (descendants.has(edge.from) || edge.from === highlightId)));
+
+                    const bothDone = from.state === 'completed' && to.state === 'completed';
+                    const frontierEdge =
+                      from.state === 'completed' &&
+                      (to.state === 'unlockable' || to.state === 'in_progress');
+                    const branchColor = branchLayout.branch.accent;
+
+                    let stroke = branchColor;
+                    let strokeWidth = 2;
+                    let opacity = highlightId ? 0.14 : 0.42;
+
+                    if (bothDone) {
+                      stroke = '#22b058';
+                      strokeWidth = 2.8;
+                      opacity = highlightId ? (isHighlighted ? 1 : 0.2) : 0.9;
+                    } else if (frontierEdge) {
+                      stroke = '#f0c654';
+                      strokeWidth = 2.6;
+                      opacity = highlightId ? (isHighlighted ? 1 : 0.25) : 0.95;
+                    }
+
+                    if (isHighlighted) {
+                      stroke = bothDone ? '#45ca76' : '#f0c654';
+                      strokeWidth = 3.4;
+                      opacity = 1;
+                    }
+
+                    return (
+                      <path
+                        key={`${edge.from}->${edge.to}`}
+                        d={path}
+                        fill="none"
+                        stroke={stroke}
+                        strokeWidth={strokeWidth}
+                        strokeOpacity={opacity}
+                        strokeLinecap="round"
+                      />
+                    );
+                  })}
+
+                  {/* Intra-branch secondary links if both endpoints are visible in this branch */}
+                  {highlightId &&
+                    (TREE_NODE_BY_ID.get(highlightId)?.crossLinks ?? []).map((srcId) => {
+                      const from = branchResolvedMap.get(srcId);
+                      const to = branchResolvedMap.get(highlightId);
+                      if (!from || !to) return null;
+                      const x1 = from.pos.cx;
+                      const y1 = from.pos.cy;
+                      const x2 = to.pos.cx;
+                      const y2 = to.pos.cy;
+                      const ctrlX = (x1 + x2) / 2;
+                      const ctrlY = Math.min(y1, y2) - 48;
+                      return (
+                        <path
+                          key={`cross:${srcId}->${highlightId}`}
+                          d={`M ${x1} ${y1} Q ${ctrlX} ${ctrlY}, ${x2} ${y2}`}
+                          fill="none"
+                          stroke={from.state === 'completed' ? '#45ca76' : '#f0c654'}
+                          strokeWidth={2.2}
+                          strokeOpacity={0.9}
+                          strokeDasharray="6 5"
+                          strokeLinecap="round"
+                        />
+                      );
+                    })}
+                </svg>
+
+                {/* Crisp Branch Tag Pills (Zero Teleporting on Click!) */}
+                {branchResolvedList.map((meta) => {
+                  const { pos, node } = meta;
+                  const isBranchRoot = pos.depth === 0;
+                  const isSelected = selectedId === node.id;
+                  const isPinned = profile.pinnedGoalId === node.refId;
+                  const isCollapsed = collapsedIds.has(node.id);
+                  const matchesFilter = kindFilter === 'all' || node.kind === kindFilter;
+                  const inLineage = !highlightId || activeNodes.has(node.id);
+                  const dimmed = !matchesFilter || !inLineage;
+                  const branchColor = BRANCH_ACCENT.get(node.branch) ?? '#d49b24';
+
+                  const stateClasses =
+                    meta.state === 'completed'
+                      ? 'border-success-500/85 bg-success-950/92 text-success-50 shadow-[0_4px_14px_rgba(0,0,0,0.4)]'
+                      : meta.state === 'in_progress'
+                        ? 'border-warning-400 bg-warning-950/92 text-warning-50 shadow-[0_0_22px_rgba(245,158,11,0.36)]'
+                        : meta.state === 'unlockable'
+                          ? 'border-primary-400 bg-surface-900 text-primary-50 shadow-[0_0_24px_rgba(229,177,52,0.36)]'
+                          : meta.state === 'almost_ready'
+                            ? 'border-warning-700/75 bg-surface-900/95 text-surface-100'
+                            : 'border-surface-700/80 bg-surface-950/92 text-surface-300';
+
                   return (
-                    <span key={crumb.id} className="flex items-center gap-1">
-                      {idx > 0 && <ChevronRight className="h-3 w-3 text-surface-500" />}
+                    <div
+                      key={node.id}
+                      style={{
+                        left: pos.x,
+                        top: pos.y,
+                        width: branchLayout.nodeW,
+                        height: branchLayout.nodeH,
+                      }}
+                      className={`absolute transition-opacity duration-150 ${
+                        isSelected ? 'z-30' : isBranchRoot ? 'z-20' : 'z-10 hover:z-20'
+                      } ${dimmed ? 'opacity-25' : 'opacity-100'}`}
+                    >
                       <button
                         type="button"
-                        onClick={() => {
-                          setFocusRootId(crumb.id);
-                          setSelectedId(crumb.id);
-                        }}
-                        className={`rounded px-1.5 py-0.5 text-[11px] transition ${
-                          isCurrent
-                            ? 'bg-primary-500/20 font-bold text-primary-200'
-                            : 'text-surface-300 hover:bg-surface-800 hover:text-primary-200'
+                        onMouseEnter={() => setHoveredId(node.id)}
+                        onMouseLeave={() => setHoveredId((prev) => (prev === node.id ? null : prev))}
+                        onClick={() => setSelectedId((prev) => (prev === node.id ? null : node.id))}
+                        onDoubleClick={() => handleToggleNodeCompletion(meta)}
+                        className={`relative flex h-full w-full flex-col justify-between overflow-hidden rounded-full border px-4 py-2 text-left transition hover:scale-[1.03] ${stateClasses} ${
+                          pos.isKeystone ? 'border-2' : ''
+                        } ${
+                          isSelected
+                            ? 'ring-2 ring-primary-300 ring-offset-2 ring-offset-surface-950'
+                            : ''
                         }`}
                       >
-                        {crumb.shortLabel}
+                        <div className="flex items-center justify-between gap-1">
+                          <span
+                            className="flex items-center gap-1 text-[9px] font-bold tracking-wider uppercase"
+                            style={{ color: branchColor }}
+                          >
+                            <KindIcon kind={node.kind} />
+                            {node.unlockTag ?? node.kind}
+                          </span>
+                          <span className="flex items-center gap-1">
+                            {isPinned && <Pin className="h-3 w-3 text-primary-300" />}
+                            {meta.state === 'completed' && (
+                              <CheckCircle2 className="h-3.5 w-3.5 text-success-400" />
+                            )}
+                            {meta.state === 'in_progress' && (
+                              <Clock className="h-3.5 w-3.5 text-warning-300" />
+                            )}
+                            {meta.state === 'unlockable' && (
+                              <Sparkles className="h-3.5 w-3.5 text-primary-300" />
+                            )}
+                          </span>
+                        </div>
+
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="truncate font-display text-xs font-bold leading-tight">
+                            {node.shortLabel}
+                          </span>
+                          {pos.directChildCount >= 2 && (
+                            <span className="shrink-0 rounded-full bg-surface-950/75 px-1.5 py-0.5 text-[9px] font-bold text-primary-300">
+                              +{pos.directChildCount}
+                            </span>
+                          )}
+                        </div>
                       </button>
-                    </span>
-                  );
-                })}
-              </div>
 
-              <div className="flex items-center gap-1.5 text-[11px]">
-                <span className="font-semibold text-surface-400">Levels Ahead:</span>
-                <div className="flex rounded-md border border-surface-700 bg-surface-900 p-0.5">
-                  {(
-                    [
-                      { value: 1 as FocusDepth, label: '+1' },
-                      { value: 2 as FocusDepth, label: '+2' },
-                      { value: 'all' as FocusDepth, label: 'All' },
-                    ] as const
-                  ).map((opt) => (
-                    <button
-                      key={String(opt.value)}
-                      type="button"
-                      onClick={() => setFocusDepth(opt.value)}
-                      className={`rounded px-2 py-0.5 font-semibold transition ${
-                        focusDepth === opt.value
-                          ? 'bg-primary-500 text-surface-950'
-                          : 'text-surface-300 hover:text-surface-100'
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* Floating Zoom Detail HUD (Overview Mode) */}
-          {!isFocusMode && (
-            <div className="absolute bottom-3 left-3 z-40 flex flex-wrap items-center gap-2 rounded-lg border border-surface-700/80 bg-surface-950/90 px-3 py-1.5 text-[11px] text-surface-300 shadow-lg backdrop-blur-md">
-              <span className="flex items-center gap-1.5 font-semibold text-primary-200">
-                <Eye className="h-3.5 w-3.5 text-primary-400" />
-                Zoom Detail: {zoomLodEnabled ? lodTierLabel : 'All Levels (Manual)'}
-              </span>
-              {zoomLodEnabled && lodHiddenCount > 0 && (
-                <span className="text-surface-400">
-                  • {lodHiddenCount} deeper tags tucked (zoom in or click any tag)
-                </span>
-              )}
-              <button
-                type="button"
-                onClick={() => setZoomLodEnabled((v) => !v)}
-                className={`ml-1 rounded border px-1.5 py-0.5 text-[10px] font-semibold transition ${
-                  zoomLodEnabled
-                    ? 'border-primary-500/50 bg-primary-500/15 text-primary-200 hover:bg-primary-500/25'
-                    : 'border-surface-700 bg-surface-900 text-surface-400 hover:text-surface-200'
-                }`}
-              >
-                Auto-Declutter: {zoomLodEnabled ? 'On' : 'Off'}
-              </button>
-            </div>
-          )}
-
-          {/* Active Kind Filter Pill */}
-          {kindFilter !== 'all' && (
-            <div className="absolute right-3 bottom-3 z-40 flex items-center gap-2 rounded-lg border border-primary-500/40 bg-surface-950/90 px-3 py-1.5 text-[11px] text-primary-200 shadow-lg backdrop-blur-md">
-              <span>
-                Showing <strong>{visibleNodeIds.size}</strong> {kindFilter} tags
-              </span>
-              <button
-                type="button"
-                onClick={() => setKindFilter('all')}
-                className="underline hover:text-primary-100"
-              >
-                Show all
-              </button>
-            </div>
-          )}
-
-          <div
-            style={{
-              width: layout.width,
-              height: layout.height,
-              transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
-              transformOrigin: '0 0',
-            }}
-            className="relative"
-          >
-            {/* Concentric Progression Aura Rings & Organic Radial Branch Curves */}
-            <svg
-              width={layout.width}
-              height={layout.height}
-              className="pointer-events-none absolute inset-0"
-            >
-              {/* Soft elliptical constellation rings around center node */}
-              {layout.ringRadii.map((radius, idx) => (
-                <ellipse
-                  key={`ring-${idx}`}
-                  cx={layout.centerX}
-                  cy={layout.centerY}
-                  rx={radius * (isFocusMode ? 1.22 : 1.28)}
-                  ry={radius}
-                  fill="none"
-                  stroke="#d49b24"
-                  strokeOpacity={isFocusMode ? 0.1 : 0.075}
-                  strokeWidth={1.5}
-                  strokeDasharray="6 10"
-                />
-              ))}
-
-              {/* Soft golden radial glow behind center node */}
-              <circle
-                cx={layout.centerX}
-                cy={layout.centerY}
-                r={isFocusMode ? 125 : 150}
-                fill="#d49b24"
-                fillOpacity={0.065}
-              />
-
-              {/* Primary Tree Branches (only edges whose endpoints are both visible) */}
-              {layout.edges.map((edge) => {
-                if (!visibleNodeIds.has(edge.from) || !visibleNodeIds.has(edge.to)) return null;
-                const from = resolvedMap.get(edge.from);
-                const to = resolvedMap.get(edge.to);
-                if (!from || !to) return null;
-
-                const x1 = from.pos.cx;
-                const y1 = from.pos.cy;
-                const x2 = to.pos.cx;
-                const y2 = to.pos.cy;
-
-                const midX = (x1 + x2) / 2;
-                const midY = (y1 + y2) / 2;
-                const vx = x2 - x1;
-                const vy = y2 - y1;
-                const bend = (to.node.id.length % 2 === 0 ? 1 : -1) * 0.14;
-                const ctrlX = midX - vy * bend;
-                const ctrlY = midY + vx * bend;
-                const path = `M ${x1} ${y1} Q ${ctrlX} ${ctrlY}, ${x2} ${y2}`;
-
-                const isHoverPath =
-                  hoveredId !== null &&
-                  activeNodes.has(edge.from) &&
-                  activeNodes.has(edge.to) &&
-                  ((ancestors.has(edge.from) &&
-                    (ancestors.has(edge.to) || edge.to === hoveredId)) ||
-                    (descendants.has(edge.to) &&
-                      (descendants.has(edge.from) || edge.from === hoveredId)));
-
-                const isParentIncoming =
-                  focusedLayout?.focusRoleById.get(edge.from) === 'parent' &&
-                  edge.to === focusedLayout.focusRootId;
-
-                const bothDone = from.state === 'completed' && to.state === 'completed';
-                const frontierEdge =
-                  from.state === 'completed' &&
-                  (to.state === 'unlockable' || to.state === 'in_progress');
-                const branchColor = BRANCH_ACCENT.get(to.node.branch) ?? '#7c6850';
-
-                let stroke = branchColor;
-                let strokeWidth = isFocusMode ? 2.2 : 1.75;
-                let opacity = hoveredId ? 0.14 : isFocusMode ? 0.55 : 0.34;
-
-                if (bothDone) {
-                  stroke = '#22b058';
-                  strokeWidth = 2.8;
-                  opacity = hoveredId ? (isHoverPath ? 1 : 0.2) : 0.88;
-                } else if (frontierEdge) {
-                  stroke = '#f0c654';
-                  strokeWidth = 2.6;
-                  opacity = hoveredId ? (isHoverPath ? 1 : 0.24) : 0.94;
-                }
-
-                if (isHoverPath || isParentIncoming) {
-                  stroke = bothDone ? '#45ca76' : '#f0c654';
-                  strokeWidth = 3.2;
-                  opacity = 1;
-                }
-
-                return (
-                  <path
-                    key={`${edge.from}->${edge.to}`}
-                    d={path}
-                    fill="none"
-                    stroke={stroke}
-                    strokeWidth={strokeWidth}
-                    strokeOpacity={opacity}
-                    strokeDasharray={isParentIncoming ? '7 5' : undefined}
-                    strokeLinecap="round"
-                  />
-                );
-              })}
-
-              {/* Cross-branch secondary prerequisites (drawn when both endpoints are currently visible) */}
-              {hoveredId &&
-                (TREE_NODE_BY_ID.get(hoveredId)?.crossLinks ?? []).map((srcId) => {
-                  if (!visibleNodeIds.has(srcId) || !visibleNodeIds.has(hoveredId)) return null;
-                  const from = resolvedMap.get(srcId);
-                  const to = resolvedMap.get(hoveredId);
-                  if (!from || !to) return null;
-                  const x1 = from.pos.cx;
-                  const y1 = from.pos.cy;
-                  const x2 = to.pos.cx;
-                  const y2 = to.pos.cy;
-                  const ctrlX = (x1 + x2) / 2 - (y2 - y1) * 0.18;
-                  const ctrlY = (y1 + y2) / 2 + (x2 - x1) * 0.18;
-                  const path = `M ${x1} ${y1} Q ${ctrlX} ${ctrlY}, ${x2} ${y2}`;
-                  return (
-                    <path
-                      key={`cross:${srcId}->${hoveredId}`}
-                      d={path}
-                      fill="none"
-                      stroke={from.state === 'completed' ? '#45ca76' : '#f0c654'}
-                      strokeWidth={2.2}
-                      strokeOpacity={0.9}
-                      strokeDasharray="7 6"
-                      strokeLinecap="round"
-                    />
-                  );
-                })}
-            </svg>
-
-            {/* Visible Upgrade Tree Tags (Hidden/LOD-culled/unrelated nodes are NOT rendered) */}
-            {resolvedList.map((meta) => {
-              const { pos, node } = meta;
-              if (!visibleNodeIds.has(node.id)) return null;
-
-              const isRoot = node.parentId === null;
-              const focusRole = focusedLayout?.focusRoleById.get(node.id);
-              const isFocusCenter = focusRole === 'focus';
-              const isFocusParent = focusRole === 'parent';
-              const isSelected = selectedId === node.id;
-              const isPinned = profile.pinnedGoalId === node.refId;
-              const isCollapsed = collapsedIds.has(node.id);
-              const hiddenCount = hiddenDescendantCountById.get(node.id) ?? 0;
-              const inHoverLineage = !hoveredId || activeNodes.has(node.id);
-              const branchColor = BRANCH_ACCENT.get(node.branch) ?? '#d49b24';
-
-              const stateClasses =
-                isRoot || isFocusCenter
-                  ? 'border-primary-300 bg-primary-950/95 text-primary-100 shadow-[0_0_32px_rgba(229,177,52,0.45)]'
-                  : meta.state === 'completed'
-                    ? 'border-success-500/85 bg-success-950/90 text-success-50 shadow-[0_4px_14px_rgba(0,0,0,0.4)]'
-                    : meta.state === 'in_progress'
-                      ? 'border-warning-400 bg-warning-950/90 text-warning-50 shadow-[0_0_22px_rgba(245,158,11,0.36)]'
-                      : meta.state === 'unlockable'
-                        ? 'border-primary-400 bg-surface-900 text-primary-50 shadow-[0_0_24px_rgba(229,177,52,0.36)]'
-                        : meta.state === 'almost_ready'
-                          ? 'border-warning-700/75 bg-surface-900/95 text-surface-100'
-                          : 'border-surface-700/75 bg-surface-950/92 text-surface-400';
-
-              const topTagLabel = isFocusParent
-                ? '↑ Parent'
-                : isFocusCenter
-                  ? 'Focused Tag'
-                  : (node.unlockTag ?? node.kind);
-
-              // Position +N expand/collapse bud cleanly along the outward radial angle
-              const budAngle = isFocusParent ? Math.PI : pos.angle;
-              const budLeft = layout.nodeW / 2 + Math.cos(budAngle) * (layout.nodeW / 2 + 8);
-              const budTop = layout.nodeH / 2 + Math.sin(budAngle) * (layout.nodeH / 2 + 8);
-
-              const showBud = isFocusMode
-                ? !isFocusParent && hiddenCount > 0
-                : pos.directChildCount > 0 && !isRoot && (hiddenCount > 0 || !isCollapsed);
-
-              return (
-                <div
-                  key={node.id}
-                  style={{
-                    left: pos.x,
-                    top: pos.y,
-                    width: layout.nodeW,
-                    height: layout.nodeH,
-                  }}
-                  className={`absolute transition duration-150 ${
-                    isSelected || isFocusCenter ? 'z-30' : isRoot ? 'z-20' : 'z-10 hover:z-20'
-                  } ${inHoverLineage ? 'opacity-100' : 'opacity-45'}`}
-                >
-                  <button
-                    type="button"
-                    onMouseEnter={() => setHoveredId(node.id)}
-                    onMouseLeave={() => setHoveredId((prev) => (prev === node.id ? null : prev))}
-                    onClick={() => handleSelectTag(node.id)}
-                    onDoubleClick={() => handleToggleNodeCompletion(meta)}
-                    className={`relative flex h-full w-full flex-col justify-between overflow-hidden rounded-full border px-4 py-1.5 text-left transition hover:scale-[1.05] ${stateClasses} ${
-                      pos.isKeystone || isRoot || isFocusCenter ? 'border-2' : ''
-                    } ${
-                      isFocusParent ? 'border-dashed' : ''
-                    } ${
-                      isSelected
-                        ? 'ring-2 ring-primary-300 ring-offset-2 ring-offset-surface-950'
-                        : ''
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-1">
-                      <span
-                        className="flex items-center gap-1 text-[9px] font-bold tracking-wider uppercase"
-                        style={{
-                          color: isRoot || isFocusCenter || isFocusParent ? '#f6dc8d' : branchColor,
-                        }}
-                      >
-                        <KindIcon kind={node.kind} />
-                        {topTagLabel}
-                      </span>
-                      <span className="flex items-center gap-1">
-                        {isPinned && <Pin className="h-3 w-3 text-primary-300" />}
-                        {meta.state === 'completed' && !isRoot && (
-                          <CheckCircle2 className="h-3.5 w-3.5 text-success-400" />
-                        )}
-                        {meta.state === 'in_progress' && (
-                          <Clock className="h-3.5 w-3.5 text-warning-300" />
-                        )}
-                        {meta.state === 'unlockable' && (
-                          <Sparkles className="h-3.5 w-3.5 text-primary-300" />
-                        )}
-                      </span>
-                    </div>
-
-                    <div className="flex items-center justify-between gap-1">
-                      <span className="truncate font-display text-[11px] font-bold leading-tight">
-                        {node.shortLabel}
-                      </span>
-                      {pos.directChildCount >= 2 && !isRoot && !isFocusParent && (
-                        <span className="shrink-0 rounded-full bg-surface-950/75 px-1.5 py-0.5 text-[9px] font-bold text-primary-300">
-                          +{pos.directChildCount}
-                        </span>
-                      )}
-                    </div>
-                  </button>
-
-                  {/* Outward-facing Expand / Focus Deeper Bud */}
-                  {showBud && (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        if (isFocusMode || hiddenCount > 0) {
-                          // Stepping into a node with tucked descendants focuses cleanly onto it
-                          if (isFocusMode) {
-                            handleSelectTag(node.id, { forceFocus: true });
-                          } else if (isCollapsed) {
-                            toggleOverviewCollapse(node.id);
-                          } else {
-                            // Hidden by Zoom LOD -> open Focus Window on this hub!
-                            handleSelectTag(node.id, { forceFocus: true });
+                      {/* Optional In-Place Sub-Branch Collapse/Expand Bud */}
+                      {pos.directChildCount > 0 && !isBranchRoot && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            toggleCollapse(node.id);
+                          }}
+                          style={{
+                            left: branchLayout.nodeW + 8,
+                            top: branchLayout.nodeH / 2,
+                          }}
+                          title={
+                            isCollapsed
+                              ? `Expand ${pos.totalDescendantCount} unlocks behind ${node.shortLabel}`
+                              : `Fold unlocks behind ${node.shortLabel}`
                           }
-                        } else {
-                          toggleOverviewCollapse(node.id);
-                        }
-                      }}
-                      style={{
-                        left: budLeft,
-                        top: budTop,
-                      }}
-                      title={
-                        hiddenCount > 0
-                          ? `Inspect ${hiddenCount} more unlocks behind ${node.shortLabel}`
-                          : `Collapse branch behind ${node.shortLabel}`
-                      }
-                      className={`absolute z-30 flex h-6 min-w-6 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border px-1.5 text-[10px] font-bold shadow-lg transition ${
-                        hiddenCount > 0
-                          ? 'border-primary-300 bg-primary-500 text-surface-950 hover:scale-110'
-                          : 'border-surface-600 bg-surface-900 text-surface-300 hover:border-primary-400 hover:text-primary-200'
-                      }`}
-                    >
-                      {hiddenCount > 0 ? (
-                        <span className="flex items-center gap-0.5">
-                          <Plus className="h-2.5 w-2.5" />
-                          {hiddenCount}
-                        </span>
-                      ) : (
-                        <Minus className="h-3 w-3" />
+                          className={`absolute z-30 flex h-6 min-w-6 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border px-1.5 text-[10px] font-bold shadow-lg transition ${
+                            isCollapsed
+                              ? 'border-primary-300 bg-primary-500 text-surface-950 hover:scale-110'
+                              : 'border-surface-600 bg-surface-900 text-surface-300 hover:border-primary-400 hover:text-primary-200'
+                          }`}
+                        >
+                          {isCollapsed ? (
+                            <span className="flex items-center gap-0.5">
+                              <Plus className="h-2.5 w-2.5" />
+                              {pos.totalDescendantCount}
+                            </span>
+                          ) : (
+                            <Minus className="h-3 w-3" />
+                          )}
+                        </button>
                       )}
-                    </button>
-                  )}
-                </div>
-              );
-            })}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
-        </div>
+        )}
 
         {/* Right Upgrade Inspector Panel */}
         <aside className="osrs-panel-gold flex flex-col justify-between rounded-xl p-4 xl:col-span-3">
@@ -1471,7 +1452,7 @@ export function JourneyMapView() {
                   </div>
                 )}
 
-              {/* What Unlocked This, Cross-Branch Prereqs, & What This Unlocks */}
+              {/* Lineage Navigation */}
               <div className="space-y-3">
                 {selectedMeta.node.parentId && (
                   <div>
@@ -1485,7 +1466,7 @@ export function JourneyMapView() {
                       return (
                         <button
                           type="button"
-                          onClick={() => handleSelectTag(p.id, { forceFocus: true })}
+                          onClick={() => jumpToNode(p.id)}
                           className={`badge cursor-pointer text-[11px] ${
                             pDone
                               ? 'preset-tonal-success'
@@ -1513,7 +1494,7 @@ export function JourneyMapView() {
                           <button
                             key={cid}
                             type="button"
-                            onClick={() => handleSelectTag(cid, { forceFocus: true })}
+                            onClick={() => jumpToNode(cid)}
                             className={`badge cursor-pointer text-[11px] ${
                               cDone
                                 ? 'preset-tonal-success'
@@ -1530,26 +1511,15 @@ export function JourneyMapView() {
 
                 {selectedChildren.length > 0 && (
                   <div>
-                    <div className="mb-1 flex items-center justify-between">
-                      <span className="text-[11px] font-semibold text-surface-400 uppercase">
-                        Directly Unlocks ({selectedChildren.length})
-                      </span>
-                      {focusRootId !== selectedMeta.node.id && (
-                        <button
-                          type="button"
-                          onClick={() => handleSelectTag(selectedMeta.node.id, { forceFocus: true })}
-                          className="text-[11px] font-semibold text-primary-300 hover:underline"
-                        >
-                          Focus here
-                        </button>
-                      )}
+                    <div className="mb-1 text-[11px] font-semibold text-surface-400 uppercase">
+                      Directly Unlocks ({selectedChildren.length})
                     </div>
                     <div className="flex flex-wrap gap-1.5">
                       {selectedChildren.map(({ node: c, completed }) => (
                         <button
                           key={c.id}
                           type="button"
-                          onClick={() => handleSelectTag(c.id)}
+                          onClick={() => jumpToNode(c.id)}
                           className={`badge cursor-pointer gap-0.5 text-[11px] ${
                             completed
                               ? 'preset-tonal-success'
@@ -1621,10 +1591,12 @@ export function JourneyMapView() {
             <div className="flex h-full flex-col items-center justify-center py-10 text-center text-xs text-surface-400">
               <GitFork className="mb-2 h-7 w-7 text-primary-400" />
               <p className="font-display text-sm font-bold text-surface-200">
-                Your OSRS Upgrade Tree
+                {activeBranch === 'overview' ? 'Pick a Branch to Explore' : 'Inspect Any Unlock'}
               </p>
               <p className="mt-1.5 max-w-xs leading-relaxed">
-                Click any tag or branch pill to isolate its <strong>Parent + 1–2 unlock levels</strong> with zero background clutter. Zoom in on the overview to reveal deeper tiers naturally.
+                {activeBranch === 'overview'
+                  ? 'Every branch is a clean, dedicated upgrade tree (12–29 unlocks) so nothing feels crowded or jumpy.'
+                  : 'Click any tag in this branch to see its requirements, Ironman/Main tip, and direct unlock path — without the canvas jumping around.'}
               </p>
             </div>
           )}
@@ -1639,7 +1611,7 @@ export function JourneyMapView() {
                 <button
                   key={m.node.id}
                   type="button"
-                  onClick={() => handleSelectTag(m.node.id)}
+                  onClick={() => jumpToNode(m.node.id)}
                   className="badge preset-tonal-primary cursor-pointer text-[11px] hover:preset-filled-primary-500"
                 >
                   {m.node.shortLabel}
@@ -1652,4 +1624,3 @@ export function JourneyMapView() {
     </div>
   );
 }
-

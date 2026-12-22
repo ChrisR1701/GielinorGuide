@@ -12,19 +12,56 @@ export type UpgradeBranchId =
   | 'world';
 
 export interface UpgradeBranchMeta {
-  id: UpgradeBranchId;
+  id: Exclude<UpgradeBranchId, 'root'>;
   label: string;
+  summary: string;
   accent: string;
   rootNodeId: string;
 }
 
 export const UPGRADE_BRANCHES: UpgradeBranchMeta[] = [
-  { id: 'combat', label: 'Combat & Slayer', accent: '#e8775f', rootNodeId: 'waterfall-quest' },
-  { id: 'morytania', label: 'Morytania & Travel', accent: '#45ca76', rootNodeId: 'priest-in-peril' },
-  { id: 'varlamore', label: 'Varlamore', accent: '#f0c654', rootNodeId: 'children-of-the-sun' },
-  { id: 'elven', label: 'Elven & Bowfa', accent: '#67d5b5', rootNodeId: 'underground-pass' },
-  { id: 'desert', label: 'Desert, Demons & Raids', accent: '#a78bfa', rootNodeId: 'desert-treasure-i' },
-  { id: 'world', label: 'World, POH & Sailing', accent: '#46bcb9', rootNodeId: 'stronghold-of-security' },
+  {
+    id: 'combat',
+    label: 'Combat & Slayer',
+    summary: 'Waterfall → Monkey Madness → Barrows Gloves → Zenytes, Slayer Bosses & Inferno',
+    accent: '#e8775f',
+    rootNodeId: 'waterfall-quest',
+  },
+  {
+    id: 'morytania',
+    label: 'Morytania & Travel',
+    summary: 'Priest in Peril → Fairy Rings → Barrows, Piety, Vorkath & Theatre of Blood',
+    accent: '#45ca76',
+    rootNodeId: 'priest-in-peril',
+  },
+  {
+    id: 'varlamore',
+    label: 'Varlamore',
+    summary: 'Children of the Sun → Perilous Moons → Hueycoatl, Doom of Mokhaiotl & Colosseum',
+    accent: '#f0c654',
+    rootNodeId: 'children-of-the-sun',
+  },
+  {
+    id: 'elven',
+    label: 'Elven & Bowfa',
+    summary: 'Underground Pass → Song of the Elves → Prifddinas, Corrupted Gauntlet & Bowfa',
+    accent: '#67d5b5',
+    rootNodeId: 'underground-pass',
+  },
+  {
+    id: 'desert',
+    label: 'Desert, Demons & Raids',
+    summary: 'Desert Treasure I & II → Tormented Demons → Yama, ToA, CoX & Fractured Archive',
+    accent: '#a78bfa',
+    rootNodeId: 'desert-treasure-i',
+  },
+  {
+    id: 'world',
+    label: 'World, POH & Sailing',
+    summary: 'Stronghold → Graceful, Birdhouses, Ornate Pool, Pandemonium Sailing & Max Cape',
+    accent: '#46bcb9',
+    rootNodeId: 'stronghold-of-security',
+  },
 ];
 
 export interface UpgradeTreeNodeDef {
@@ -1271,17 +1308,6 @@ export function computeUpgradeTreeLayout(
   };
 }
 
-export type FocusDepth = 1 | 2 | 'all';
-export type ZoomLodTier = 'macro' | 'mid' | 'detail';
-export type FocusNodeRole = 'parent' | 'focus' | 'level1' | 'level2' | 'deeper';
-
-export interface FocusedTreeLayout extends UpgradeTreeLayout {
-  focusRootId: string;
-  focusRoleById: Map<string, FocusNodeRole>;
-  /** Number of deeper descendants beyond the current Focus Window edge for each node */
-  truncatedCountById: Map<string, number>;
-}
-
 const NODE_BY_ID_MAP = new Map(UPGRADE_TREE_NODES.map((n) => [n.id, n]));
 
 /**
@@ -1299,93 +1325,34 @@ export function getAncestorTrail(nodeId: string): UpgradeTreeNodeDef[] {
   return trail;
 }
 
-/**
- * Maps current viewport zoom to a semantic Level-of-Detail tier for Overview mode.
- */
-export function getZoomLodTier(zoom: number): ZoomLodTier {
-  if (zoom < 0.46) return 'macro';
-  if (zoom < 0.72) return 'mid';
-  return 'detail';
+export interface BranchTreeLayout extends UpgradeTreeLayout {
+  branch: UpgradeBranchMeta;
 }
 
-/**
- * Computes which nodes in an Overview layout stay visible at the current zoom level.
- * Always preserves a connected tree rooted at Lumbridge Spawn so no orphaned pills float in space.
- */
-export function computeZoomLodVisibleIds(
-  layout: UpgradeTreeLayout,
-  zoom: number,
-  completedIds: ReadonlySet<string>,
-  frontierIds: ReadonlySet<string>,
-): Set<string> {
-  const tier = getZoomLodTier(zoom);
-  const visible = new Set<string>();
-  if (tier === 'detail') {
-    for (const p of layout.nodes) visible.add(p.node.id);
-    return visible;
-  }
-
-  const posById = new Map(layout.nodes.map((p) => [p.node.id, p]));
-  const childrenByParent = new Map<string, string[]>();
-  for (const edge of layout.edges) {
-    const list = childrenByParent.get(edge.from) ?? [];
-    list.push(edge.to);
-    childrenByParent.set(edge.from, list);
-  }
-
-  const root = layout.nodes.find((p) => p.node.parentId === null);
-  if (!root) return visible;
-
-  const queue: string[] = [root.node.id];
-  visible.add(root.node.id);
-
-  while (queue.length > 0) {
-    const parentId = queue.shift()!;
-    for (const childId of childrenByParent.get(parentId) ?? []) {
-      const pos = posById.get(childId);
-      if (!pos) continue;
-
-      const isDone = completedIds.has(childId);
-      const isFrontier = frontierIds.has(childId);
-
-      let show = false;
-      if (tier === 'macro') {
-        // Macro overview: root + 6 branch roots + immediate keystone/frontier hubs at depth 2
-        show =
-          pos.depth <= 1 ||
-          (pos.depth === 2 && (pos.isKeystone || isFrontier));
-      } else {
-        // Mid zoom: depths 0..2 + keystones/completed/frontier at depth 3 + active progress deeper
-        show =
-          pos.depth <= 2 ||
-          (pos.depth === 3 && (pos.isKeystone || isDone || isFrontier)) ||
-          (pos.depth > 3 && (isDone || isFrontier));
-      }
-
-      if (show) {
-        visible.add(childId);
-        queue.push(childId);
-      }
-    }
-  }
-
-  return visible;
-}
+export const BRANCH_TREE_METRICS = {
+  nodeW: 196,
+  nodeH: 62,
+  stepX: 268,
+  slotY: 94,
+  padX: 110,
+  padY: 90,
+};
 
 /**
- * Computes a clean, isolated radial Focus Window around a clicked tag (`focusRootId`):
- * - Places `focusRootId` at center.
- * - Shows its direct parent on the left (clickable to step up one level).
- * - Fans out `depthAhead` levels (1, 2, or 'all') of unlocks organically to the right/around it.
- * - Runs deterministic collision relaxation for guaranteed zero overlaps.
+ * Computes a clean, spacious, organic left-to-right Upgrade Tree for a single branch.
+ * With only 12-29 nodes per branch, cards render large and crisp without teleporting or zoom pop-in.
  */
-export function computeFocusedTreeLayout(
-  focusRootId: string,
-  depthAhead: FocusDepth = 2,
-): FocusedTreeLayout {
+export function computeBranchTreeLayout(
+  branchId: Exclude<UpgradeBranchId, 'root'>,
+  collapsedIds: ReadonlySet<string> = new Set(),
+): BranchTreeLayout {
+  const branch = UPGRADE_BRANCHES.find((b) => b.id === branchId) ?? UPGRADE_BRANCHES[0];
+  const branchNodes = UPGRADE_TREE_NODES.filter((n) => n.branch === branch.id);
+  const branchNodeIds = new Set(branchNodes.map((n) => n.id));
+
   const childrenMap = new Map<string, UpgradeTreeNodeDef[]>();
-  for (const node of UPGRADE_TREE_NODES) {
-    if (node.parentId) {
+  for (const node of branchNodes) {
+    if (node.parentId && branchNodeIds.has(node.parentId)) {
       const list = childrenMap.get(node.parentId) ?? [];
       list.push(node);
       childrenMap.set(node.parentId, list);
@@ -1401,139 +1368,79 @@ export function computeFocusedTreeLayout(
     totalDescCache.set(id, sum);
     return sum;
   }
-  for (const n of UPGRADE_TREE_NODES) countAllDescendants(n.id);
+  for (const n of branchNodes) countAllDescendants(n.id);
 
-  const focusNode = NODE_BY_ID_MAP.get(focusRootId) ?? UPGRADE_TREE_NODES[0];
-  const parentNode = focusNode.parentId ? (NODE_BY_ID_MAP.get(focusNode.parentId) ?? null) : null;
-  const maxRelDepth = depthAhead === 'all' ? 99 : depthAhead;
-
-  // Leaf weight within the allowed focus depth window
-  const weightCache = new Map<string, number>();
-  function windowWeight(id: string, relDepth: number): number {
-    const key = `${id}:${relDepth}`;
-    if (weightCache.has(key)) return weightCache.get(key)!;
-    if (relDepth >= maxRelDepth) {
-      weightCache.set(key, 1);
-      return 1;
-    }
-    const kids = childrenMap.get(id) ?? [];
+  // Compute organic vertical span for each visible subtree
+  const spanCache = new Map<string, number>();
+  function visibleSpan(id: string): number {
+    if (spanCache.has(id)) return spanCache.get(id)!;
+    const kids = collapsedIds.has(id) ? [] : (childrenMap.get(id) ?? []);
     if (kids.length === 0) {
-      weightCache.set(key, 1);
+      spanCache.set(id, 1);
       return 1;
     }
-    let sum = 0;
-    for (const k of kids) sum += windowWeight(k.id, relDepth + 1);
-    const padded = sum + (kids.length > 1 ? 0.2 : 0);
-    weightCache.set(key, padded);
-    return padded;
+    let total = 0;
+    for (const k of kids) total += visibleSpan(k.id);
+    // Gentle extra separation between sibling clusters so branching limbs breathe organically
+    const clusterGap = kids.length > 1 ? (kids.length - 1) * 0.24 : 0;
+    const span = Math.max(1, total + clusterGap);
+    spanCache.set(id, span);
+    return span;
   }
 
-  const focusWeight = windowWeight(focusNode.id, 0);
-  const densityScale = Math.max(1, Math.min(1.45, focusWeight / 11));
-  const ringRadii = [0, 215, 420, 640, 860, 1080, 1300].map((r) =>
-    Math.round(r * densityScale),
-  );
-
-  function organicOffset(id: string, relDepth: number): number {
-    if (relDepth <= 0) return 0;
-    let hash = 0;
+  function hashOffset(id: string, salt: number, amplitude: number): number {
+    let hash = salt;
     for (let i = 0; i < id.length; i++) hash = (hash * 31 + id.charCodeAt(i)) | 0;
-    return (Math.abs(hash) % 29) - 14;
+    const mod = amplitude * 2 + 1;
+    return (Math.abs(hash) % mod) - amplitude;
   }
 
   interface RawPos {
     node: UpgradeTreeNodeDef;
     cx: number;
     cy: number;
-    angle: number;
-    relDepth: number;
-    role: FocusNodeRole;
-    pinned?: boolean;
+    depth: number;
   }
 
   const rawNodes: RawPos[] = [];
   const edges: Array<{ from: string; to: string }> = [];
-  const focusRoleById = new Map<string, FocusNodeRole>();
-  const truncatedCountById = new Map<string, number>();
 
-  // Place direct parent cleanly to the left of the focused tag
-  if (parentNode) {
-    rawNodes.push({
-      node: parentNode,
-      cx: -245,
-      cy: 0,
-      angle: Math.PI,
-      relDepth: -1,
-      role: 'parent',
-    });
-    focusRoleById.set(parentNode.id, 'parent');
-    edges.push({ from: parentNode.id, to: focusNode.id });
-  }
+  function placeNode(node: UpgradeTreeNodeDef, depth: number, topUnits: number): number {
+    const kids = collapsedIds.has(node.id) ? [] : (childrenMap.get(node.id) ?? []);
+    const xJitter = depth === 0 ? 0 : hashOffset(node.id, 17, 14);
+    const cx = depth * BRANCH_TREE_METRICS.stepX + xJitter;
 
-  function placeFocused(
-    node: UpgradeTreeNodeDef,
-    relDepth: number,
-    startAngle: number,
-    endAngle: number,
-  ) {
-    const midAngle = (startAngle + endAngle) / 2;
-    const baseR =
-      ringRadii[relDepth] ??
-      ringRadii[ringRadii.length - 1] + (relDepth - ringRadii.length + 1) * 280;
-    const r = relDepth === 0 ? 0 : baseR + organicOffset(node.id, relDepth);
-
-    const cx = relDepth === 0 ? 0 : Math.cos(midAngle) * r * 1.22;
-    const cy = relDepth === 0 ? 0 : Math.sin(midAngle) * r;
-    const role: FocusNodeRole =
-      relDepth === 0 ? 'focus' : relDepth === 1 ? 'level1' : relDepth === 2 ? 'level2' : 'deeper';
-
-    rawNodes.push({
-      node,
-      cx,
-      cy,
-      angle: relDepth === 0 ? 0 : midAngle,
-      relDepth,
-      role,
-      pinned: relDepth === 0,
-    });
-    focusRoleById.set(node.id, role);
-
-    const kids = childrenMap.get(node.id) ?? [];
-    if (kids.length === 0) return;
-
-    if (relDepth >= maxRelDepth) {
-      truncatedCountById.set(node.id, totalDescCache.get(node.id) ?? kids.length);
-      return;
+    if (kids.length === 0) {
+      const yJitter = depth === 0 ? 0 : hashOffset(node.id, 53, 8);
+      const cy = (topUnits + 0.5) * BRANCH_TREE_METRICS.slotY + yJitter;
+      rawNodes.push({ node, cx, cy, depth });
+      return cy;
     }
 
-    const totalW = kids.reduce((acc, k) => acc + windowWeight(k.id, relDepth + 1), 0);
-    const gap = relDepth === 0 ? 0.08 : 0.025;
-    const usableSpan = Math.max(0.08, endAngle - startAngle - gap * kids.length);
-
-    let cursor = startAngle + gap / 2;
-    for (const kid of kids) {
+    let cursor = topUnits;
+    const childYs: number[] = [];
+    for (let i = 0; i < kids.length; i++) {
+      const kid = kids[i];
       edges.push({ from: node.id, to: kid.id });
-      const span = usableSpan * (windowWeight(kid.id, relDepth + 1) / totalW);
-      placeFocused(kid, relDepth + 1, cursor, cursor + span);
-      cursor += span + gap;
+      const kidSpan = visibleSpan(kid.id);
+      const kidY = placeNode(kid, depth + 1, cursor);
+      childYs.push(kidY);
+      cursor += kidSpan + (i < kids.length - 1 ? 0.24 : 0);
     }
+
+    const cy = (childYs[0] + childYs[childYs.length - 1]) / 2;
+    rawNodes.push({ node, cx, cy, depth });
+    return cy;
   }
 
-  // If there's a parent on the left, sweep unlocks across a wide 250° arc on the right/top/bottom.
-  // If focused on Lumbridge Root (no parent), sweep the full 360°.
-  if (parentNode) {
-    const halfArc = Math.PI * 0.68;
-    placeFocused(focusNode, 0, -halfArc, halfArc);
-  } else {
-    const startOffset = -Math.PI * 0.35;
-    placeFocused(focusNode, 0, startOffset, startOffset + Math.PI * 2);
-  }
+  const rootNode = NODE_BY_ID_MAP.get(branch.rootNodeId) ?? branchNodes[0];
+  placeNode(rootNode, 0, 0);
 
-  // Deterministic pairwise collision relaxation (keep focus node pinned at center)
-  const minDx = TREE_METRICS.nodeW + 28;
-  const minDy = TREE_METRICS.nodeH + 26;
+  // Deterministic pairwise collision relaxation guaranteeing zero overlaps
+  const minDx = BRANCH_TREE_METRICS.nodeW + 30;
+  const minDy = BRANCH_TREE_METRICS.nodeH + 22;
 
-  for (let iter = 0; iter < 90; iter++) {
+  for (let iter = 0; iter < 60; iter++) {
     let moved = false;
     for (let i = 0; i < rawNodes.length; i++) {
       const a = rawNodes[i];
@@ -1543,19 +1450,18 @@ export function computeFocusedTreeLayout(
         const dy = b.cy - a.cy;
         const overlapX = minDx - Math.abs(dx);
         const overlapY = minDy - Math.abs(dy);
-
         if (overlapX > 0 && overlapY > 0) {
           moved = true;
-          if (overlapX < overlapY) {
-            const sign = dx === 0 ? (j % 2 === 0 ? 1 : -1) : Math.sign(dx);
-            const push = overlapX / 2 + 1.5;
-            if (!a.pinned) a.cx -= sign * push;
-            if (!b.pinned) b.cx += sign * push;
-          } else {
+          if (overlapY <= overlapX) {
             const sign = dy === 0 ? (j % 2 === 0 ? 1 : -1) : Math.sign(dy);
             const push = overlapY / 2 + 1.5;
-            if (!a.pinned) a.cy -= sign * push;
-            if (!b.pinned) b.cy += sign * push;
+            a.cy -= sign * push;
+            b.cy += sign * push;
+          } else {
+            const sign = dx === 0 ? (j % 2 === 0 ? 1 : -1) : Math.sign(dx);
+            const push = overlapX / 2 + 1.5;
+            if (a.depth > 0) a.cx -= sign * push;
+            if (b.depth > 0) b.cx += sign * push;
           }
         }
       }
@@ -1568,15 +1474,14 @@ export function computeFocusedTreeLayout(
   let minY = Infinity;
   let maxY = -Infinity;
   for (const r of rawNodes) {
-    minX = Math.min(minX, r.cx - TREE_METRICS.nodeW / 2);
-    maxX = Math.max(maxX, r.cx + TREE_METRICS.nodeW / 2);
-    minY = Math.min(minY, r.cy - TREE_METRICS.nodeH / 2);
-    maxY = Math.max(maxY, r.cy + TREE_METRICS.nodeH / 2);
+    minX = Math.min(minX, r.cx - BRANCH_TREE_METRICS.nodeW / 2);
+    maxX = Math.max(maxX, r.cx + BRANCH_TREE_METRICS.nodeW / 2);
+    minY = Math.min(minY, r.cy - BRANCH_TREE_METRICS.nodeH / 2);
+    maxY = Math.max(maxY, r.cy + BRANCH_TREE_METRICS.nodeH / 2);
   }
 
-  const pad = 105;
-  const shiftX = -minX + pad;
-  const shiftY = -minY + pad;
+  const shiftX = -minX + BRANCH_TREE_METRICS.padX;
+  const shiftY = -minY + BRANCH_TREE_METRICS.padY;
 
   const positioned: PositionedTreeNode[] = rawNodes.map((r) => {
     const cx = r.cx + shiftX;
@@ -1587,37 +1492,32 @@ export function computeFocusedTreeLayout(
       node: r.node,
       cx,
       cy,
-      x: cx - TREE_METRICS.nodeW / 2,
-      y: cy - TREE_METRICS.nodeH / 2,
-      angle: Math.atan2(cy - shiftY, cx - shiftX),
-      depth: Math.max(0, r.relDepth),
+      x: cx - BRANCH_TREE_METRICS.nodeW / 2,
+      y: cy - BRANCH_TREE_METRICS.nodeH / 2,
+      angle: 0,
+      depth: r.depth,
       directChildCount,
       totalDescendantCount,
-      isKeystone: directChildCount >= 2 || r.node.parentId === null,
+      isKeystone: directChildCount >= 2 || r.depth === 0,
     };
   });
 
-  const width = Math.ceil(maxX - minX + pad * 2);
-  const height = Math.ceil(maxY - minY + pad * 2);
-
-  const visibleRingCount = Math.min(
-    depthAhead === 'all' ? 5 : depthAhead,
-    ringRadii.length - 1,
-  );
+  const width = Math.ceil(maxX - minX + BRANCH_TREE_METRICS.padX * 2);
+  const height = Math.ceil(maxY - minY + BRANCH_TREE_METRICS.padY * 2);
+  const rootPos = positioned.find((p) => p.node.id === rootNode.id) ?? positioned[0];
 
   return {
-    focusRootId: focusNode.id,
-    focusRoleById,
-    truncatedCountById,
+    branch,
     nodes: positioned,
     edges,
     width,
     height,
-    centerX: shiftX,
-    centerY: shiftY,
-    ringRadii: ringRadii.slice(1, visibleRingCount + 1),
-    nodeW: TREE_METRICS.nodeW,
-    nodeH: TREE_METRICS.nodeH,
+    centerX: rootPos.cx,
+    centerY: rootPos.cy,
+    ringRadii: [],
+    nodeW: BRANCH_TREE_METRICS.nodeW,
+    nodeH: BRANCH_TREE_METRICS.nodeH,
   };
 }
+
 
